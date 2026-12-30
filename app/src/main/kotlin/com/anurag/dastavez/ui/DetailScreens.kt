@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,9 +30,13 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -40,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -67,6 +74,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.anurag.dastavez.core.classify.Classification
 import com.anurag.dastavez.core.classify.DocumentKinds
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
+import com.anurag.dastavez.core.stacks.Stack
 import com.anurag.dastavez.data.DocumentDraft
 import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.FileTypes
@@ -79,7 +87,22 @@ import kotlinx.coroutines.launch
 @Composable
 fun ReviewScreen(viewModel: MainViewModel, draft: DocumentDraft) {
     val suggestion = draft.suggestion
-    BackHandler { viewModel.discardDraft() }
+    var showFile by remember(draft.file.storedName) { mutableStateOf(false) }
+    BackHandler { if (showFile) showFile = false else viewModel.discardDraft() }
+    Box(Modifier.fillMaxSize()) {
+        ReviewForm(viewModel, draft, suggestion) { showFile = true }
+        // Drawn on top of the form, so what the user typed is kept.
+        if (showFile) Surface(Modifier.fillMaxSize()) {
+            Column {
+                ScreenHeader(draft.file.originalName, onBack = { showFile = false })
+                DocumentPages(viewModel, viewModel.source(draft), Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewForm(viewModel: MainViewModel, draft: DocumentDraft, suggestion: Classification?, onOpenFile: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Check the details", onBack = viewModel::discardDraft)
         DetailsForm(
@@ -92,10 +115,23 @@ fun ReviewScreen(viewModel: MainViewModel, draft: DocumentDraft) {
             viewModel = viewModel,
             onSave = viewModel::saveDraft,
         ) {
-            Text(draft.file.originalName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SoftCard(Modifier.fillMaxWidth(), onClick = onOpenFile) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PageThumbnail(draft.file.storedName, suggestion?.category.orEmpty()) { viewModel.thumbnail(draft) }
+                    Column(Modifier.weight(1f)) {
+                        Text("Open the file", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            draft.file.originalName, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(Icons.Outlined.Visibility, null, tint = MaterialTheme.colorScheme.primary)
+                }
+            }
             Text(
                 when {
                     suggestion == null -> "This document was not recognized. Choose where it belongs."
+                    draft.alternative != null -> "This could also be: ${draft.alternative.title}. Please check."
                     suggestion.source == Classification.Source.AI -> "Suggested by AI. Change anything that looks wrong."
                     else -> "Recognized on your phone. Change anything that looks wrong."
                 },
@@ -239,7 +275,10 @@ fun ViewerScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Scr
                 color = if (expiresSoon(document)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        DocumentPages(viewModel, document, Modifier.fillMaxSize())
+        val stack = viewModel.stackOf(document)
+        DocumentPages(viewModel, viewModel.source(document), Modifier.fillMaxSize()) {
+            if (stack != null) CopiesPanel(viewModel, document, stack, screen)
+        }
     }
     if (confirmDelete) {
         AlertDialog(
@@ -252,21 +291,63 @@ fun ViewerScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Scr
     }
 }
 
-/** Every page of a document. Tap a page to zoom. */
+/** The same paper in other files, and earlier versions of it. */
 @Composable
-fun DocumentPages(viewModel: MainViewModel, document: DocumentEntity, modifier: Modifier = Modifier) {
+private fun CopiesPanel(viewModel: MainViewModel, document: DocumentEntity, stack: Stack, screen: Screen.Viewer) {
+    var open by remember(document.id) { mutableStateOf(false) }
+    Panel {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            IconTile(Icons.Outlined.ContentCopy, MaterialTheme.colorScheme.primary, 40.dp)
+            Column(Modifier.weight(1f)) {
+                Text(stackLabel(stack).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleMedium)
+                Text("Packs and sharing use the main copy.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, if (open) "Hide" else "Show")
+        }
+        if (open) stack.all.mapNotNull(viewModel::document).forEach { copy ->
+            val role = when (copy.id) {
+                stack.main -> "Main copy"
+                in stack.older -> "Older version"
+                else -> "Copy"
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { viewModel.screen = Screen.Viewer(copy.id, screen.from) }.padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PageThumbnail(copy.id, copy.category) { viewModel.thumbnail(copy) }
+                Column(Modifier.weight(1f)) {
+                    Text(if (copy.id == document.id) "$role (open now)" else role, style = MaterialTheme.typography.titleSmall)
+                    val details = listOfNotNull(
+                        copy.storedName.substringAfterLast('.').uppercase(), Formatter.formatShortFileSize(LocalContext.current, viewModel.sizeOf(copy)),
+                        copy.expiryEpochDay?.let(::expiryLabel),
+                    )
+                    Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (open) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (document.id in stack.copies) Button(onClick = { viewModel.makeMain(document) }) { Text("Use as main") }
+            OutlinedButton(onClick = { viewModel.separate(document) }) { Text("Not a copy") }
+        }
+    }
+}
+
+/** Every page of a file. Tap a page to zoom. */
+@Composable
+fun DocumentPages(viewModel: MainViewModel, source: PageSource, modifier: Modifier = Modifier, header: (@Composable () -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var zoomed by remember(document.id) { mutableStateOf<Int?>(null) }
-    val hasPages = FileTypes.hasPages(document.storedName.substringAfterLast('.'))
+    var zoomed by remember(source.key) { mutableStateOf<Int?>(null) }
+    val hasPages = FileTypes.hasPages(source.file.extension)
     // Null while loading, 0 when the pages cannot be shown.
-    val pages by produceState<Int?>(null, document.id) {
-        value = if (!hasPages) 0 else try { viewModel.pageCount(document) } catch (_: IOException) { 0 }
+    val pages by produceState<Int?>(null, source.key) {
+        value = if (!hasPages) 0 else try { viewModel.pageCount(source) } catch (_: IOException) { 0 }
     }
     LazyColumn(modifier, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (header != null) item { header() }
         items(pages ?: 0) { index ->
-            val bitmap by produceState<Bitmap?>(null, document.id, index) {
-                value = try { viewModel.page(document, index) } catch (_: IOException) { null }
+            val bitmap by produceState<Bitmap?>(null, source.key, index) {
+                value = try { viewModel.page(source, index) } catch (_: IOException) { null }
             }
             bitmap?.let {
                 Image(
@@ -279,19 +360,19 @@ fun DocumentPages(viewModel: MainViewModel, document: DocumentEntity, modifier: 
         if (pages == 0) item {
             Panel {
                 Text(if (hasPages) "This file cannot be shown here. It may be password protected." else "Text in this file", style = MaterialTheme.typography.titleMedium)
-                Button(onClick = { scope.launch { openDocument(context, viewModel, document) } }) { Text("Open in another app") }
-                if (document.text.isNotBlank()) SelectionContainer { Text(document.text.take(10_000)) }
+                Button(onClick = { scope.launch { openFile(context, viewModel, source) } }) { Text("Open in another app") }
+                if (source.text.isNotBlank()) SelectionContainer { Text(source.text.take(10_000)) }
             }
         }
     }
-    zoomed?.let { index -> ZoomedPage(viewModel, document, index) { zoomed = null } }
+    zoomed?.let { index -> ZoomedPage(viewModel, source, index) { zoomed = null } }
 }
 
-private suspend fun openDocument(context: Context, viewModel: MainViewModel, document: DocumentEntity) {
+private suspend fun openFile(context: Context, viewModel: MainViewModel, source: PageSource) {
     try {
-        val uri = viewModel.shareUris(listOf(document)).first()
+        val uri = viewModel.openUri(source)
         context.startActivity(
-            Intent(Intent.ACTION_VIEW).setDataAndType(uri, document.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, source.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
         )
     } catch (_: ActivityNotFoundException) {
         viewModel.showMessage("No app on this phone can open this file.")
@@ -316,11 +397,11 @@ suspend fun shareDocuments(context: Context, viewModel: MainViewModel, documents
 }
 
 @Composable
-private fun ZoomedPage(viewModel: MainViewModel, document: DocumentEntity, index: Int, onClose: () -> Unit) {
+private fun ZoomedPage(viewModel: MainViewModel, source: PageSource, index: Int, onClose: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    val bitmap by produceState<Bitmap?>(null, document.id, index) {
-        value = try { viewModel.page(document, index, width = 2400) } catch (_: IOException) { null }
+    val bitmap by produceState<Bitmap?>(null, source.key, index) {
+        value = try { viewModel.page(source, index, width = 2400) } catch (_: IOException) { null }
     }
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {

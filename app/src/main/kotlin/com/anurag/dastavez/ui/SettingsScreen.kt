@@ -11,12 +11,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,7 +43,10 @@ import com.anurag.dastavez.core.ai.AiConfig
 import com.anurag.dastavez.core.classify.OwnerProfile
 import com.anurag.dastavez.core.classify.Vehicle
 import com.anurag.dastavez.core.classify.VehicleKind
+import com.anurag.dastavez.core.meaning.AutoSaveLevel
 import com.anurag.dastavez.data.AiSettings
+import com.anurag.dastavez.data.ThemeChoice
+import com.anurag.dastavez.model.ModelState
 
 @Composable
 fun SettingsScreen(viewModel: MainViewModel) {
@@ -47,6 +57,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             ProfilePanel(viewModel)
+            AppearancePanel(viewModel)
+            RecognitionPanel(viewModel)
             BackupPanel(viewModel)
             AiPanel(viewModel)
             Panel {
@@ -103,6 +115,78 @@ private fun ProfilePanel(viewModel: MainViewModel) {
             ) { Text("Save") }
             OutlinedButton(onClick = { vehicles = all; number = "" }, enabled = typed != null) { Text("Add another") }
         }
+    }
+}
+
+@Composable
+private fun AppearancePanel(viewModel: MainViewModel) {
+    Panel {
+        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                Triple(ThemeChoice.LIGHT, "Light", Icons.Outlined.LightMode), Triple(ThemeChoice.DARK, "Dark", Icons.Outlined.DarkMode),
+                Triple(ThemeChoice.SYSTEM, "Phone", Icons.Outlined.PhoneAndroid),
+            ).forEach { (choice, label, icon) ->
+                FilterChip(
+                    selected = viewModel.theme == choice, onClick = { viewModel.changeTheme(choice) }, label = { Text(label) },
+                    leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
+                )
+            }
+        }
+        if (viewModel.theme == ThemeChoice.SYSTEM) {
+            Text("Follows your phone's setting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun RecognitionPanel(viewModel: MainViewModel) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Panel {
+        Text("Smarter recognition", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "A small model on this phone gives a second opinion on what each paper is. It works offline and sends nothing anywhere.",
+            style = MaterialTheme.typography.bodyMedium, color = quiet,
+        )
+        when (val state = viewModel.modelState) {
+            is ModelState.NotDownloaded -> Button(onClick = viewModel::downloadModel) { Text("Download (165 MB)") }
+            is ModelState.Downloading -> {
+                Text(if (state.percent == 0) "Starting the download…" else "Downloading: ${state.percent}%")
+                LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                TextButton(onClick = viewModel::deleteModel) { Text("Cancel") }
+            }
+            is ModelState.Failed -> {
+                Text(state.reason, color = MaterialTheme.colorScheme.error)
+                Button(onClick = viewModel::downloadModel) { Text("Try again") }
+            }
+            is ModelState.Ready -> {
+                SwitchRow("Use the model", "Papers waiting in Scan are sorted again when you change this.", viewModel.modelOn, viewModel::useModel)
+                TextButton(onClick = viewModel::deleteModel) { Text("Delete the model") }
+            }
+        }
+        if (viewModel.modelHadProblem && !viewModel.modelOn) {
+            Text("The model stopped working on this phone, so it was turned off. The app works without it.", color = MaterialTheme.colorScheme.error)
+        } else if (!viewModel.phoneHasEnoughMemory) {
+            Text("This phone has little memory, so the model may be slow or stop.", color = MaterialTheme.colorScheme.error)
+        }
+        Text("Save without asking when", style = MaterialTheme.typography.titleSmall)
+        listOf(
+            Triple(AutoSaveLevel.CAREFUL, "Careful", "The rules and the model agree"),
+            Triple(AutoSaveLevel.BALANCED, "Balanced", "One is sure and the other does not disagree"),
+            Triple(AutoSaveLevel.RELAXED, "Relaxed", "It is probably right"),
+        ).forEach { (level, label, text) ->
+            Row(
+                Modifier.fillMaxWidth().selectable(selected = viewModel.autoSaveLevel == level, onClick = { viewModel.changeAutoSaveLevel(level) }).padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RadioButton(selected = viewModel.autoSaveLevel == level, onClick = null)
+                Column {
+                    Text(label)
+                    Text(text, style = MaterialTheme.typography.bodySmall, color = quiet)
+                }
+            }
+        }
+        Text("Your name or vehicle number must always be on the paper too.", style = MaterialTheme.typography.bodySmall, color = quiet)
     }
 }
 

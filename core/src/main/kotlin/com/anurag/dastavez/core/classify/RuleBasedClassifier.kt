@@ -89,24 +89,35 @@ class RuleBasedClassifier : DocumentClassifier {
     )
 
     override suspend fun classify(input: ClassificationInput): Classification? {
-        val name = input.fileName.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val name = readableName(input)
         val rule = textRules.firstOrNull { it.matches(input.text) }
             ?: nameRules.firstOrNull { it.matches(name) }
             ?: return null
+        return describe(rule.type, input, Classification.Source.RULES)
+    }
+
+    /** Fills in title, category, dates and vehicle for a type, however that type was decided. Null for unknown types. */
+    fun describe(type: String, input: ClassificationInput, source: Classification.Source): Classification? {
+        val base = if (type == DocumentKinds.CLASS_10 || type == DocumentKinds.CLASS_12) DocumentKinds.MARKSHEET else type
+        val rule = textRules.firstOrNull { it.type == base } ?: return null
+        val name = readableName(input)
         val isVehicle = rule.category == null
         val own = if (isVehicle) input.ownVehicles.entries.firstOrNull { VehicleIds.appearsIn(input.text, it.key) }?.value else null
         val category = rule.category ?: own?.kind ?: vehicleCategory(input, name)
-        val type = DocumentKinds.refine(rule.type, input.text + " " + name)
+        val refined = DocumentKinds.refine(type, input.text + " " + name)
         return Classification(
-            title = if (isVehicle) "$category $type" else type,
+            title = if (isVehicle) "$category $refined" else refined,
             category = category,
-            type = type,
+            type = refined,
             expiry = if (rule.type in withExpiry) ExpiryExtractor.find(input.text) else null,
             vehicleNumber = if (isVehicle) own?.number ?: VehicleIds.registration(input.text) else null,
             isIdentity = rule.isIdentity,
-            source = Classification.Source.RULES,
+            source = source,
         )
     }
+
+    private fun readableName(input: ClassificationInput) =
+        input.fileName.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
     /** Known vehicle first, then words in the document, then the vehicle category already in use. */
     private fun vehicleCategory(input: ClassificationInput, name: String): String =

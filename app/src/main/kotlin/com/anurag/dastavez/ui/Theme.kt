@@ -1,5 +1,6 @@
 package com.anurag.dastavez.ui
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,17 +24,23 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.anurag.dastavez.R
 import com.anurag.dastavez.core.classify.Categories
 import com.anurag.dastavez.core.classify.DocumentKinds
+import com.anurag.dastavez.data.ThemeChoice
 
 val Ink = Color(0xFF131A2A)
 val Navy = Color(0xFF14204A)
@@ -96,9 +103,30 @@ private val type = Typography(
     labelSmall = text(11, 14, FontWeight.Medium),
 )
 
+/** Whether the app is dark right now, which can differ from the phone's own setting. */
+val LocalDark = staticCompositionLocalOf { false }
+
 @Composable
-fun DastavezTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = if (isSystemInDarkTheme()) dark else light,
+fun DastavezTheme(choice: ThemeChoice, content: @Composable () -> Unit) {
+    val isDark = when (choice) {
+        ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+        ThemeChoice.LIGHT -> false
+        ThemeChoice.DARK -> true
+    }
+    val view = LocalView.current
+    LaunchedEffect(view, isDark) {
+        // The clock and battery icons must stay readable on the app's own background.
+        (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }?.run {
+            isAppearanceLightStatusBars = !isDark
+            isAppearanceLightNavigationBars = !isDark
+        }
+    }
+    CompositionLocalProvider(LocalDark provides isDark) { ThemeColors(isDark, content) }
+}
+
+@Composable
+private fun ThemeColors(isDark: Boolean, content: @Composable () -> Unit) = MaterialTheme(
+    colorScheme = if (isDark) dark else light,
     typography = type,
     shapes = Shapes(
         small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(20.dp),

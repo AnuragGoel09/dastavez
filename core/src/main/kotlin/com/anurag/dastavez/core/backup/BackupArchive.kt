@@ -31,6 +31,8 @@ data class BackupDocument(
     val expiryEpochDay: Long?,
     val favourite: Boolean,
     val addedAt: Long,
+    val chosenAsMain: Boolean = false,
+    val standsAlone: Boolean = false,
 )
 
 /** One password-protected file holding every document and its details. */
@@ -81,6 +83,7 @@ object BackupArchive {
         put("mimeType", d.mimeType); put("sha256", d.sha256); put("text", d.text)
         put("vehicleNumber", d.vehicleNumber); put("expiryEpochDay", d.expiryEpochDay)
         put("favourite", d.favourite); put("addedAt", d.addedAt)
+        put("chosenAsMain", d.chosenAsMain); put("standsAlone", d.standsAlone)
     }
 
     private fun fromJson(o: JsonObject): BackupDocument {
@@ -92,6 +95,8 @@ object BackupArchive {
             expiryEpochDay = o["expiryEpochDay"]?.jsonPrimitive?.longOrNull,
             favourite = o.getValue("favourite").jsonPrimitive.boolean,
             addedAt = o.getValue("addedAt").jsonPrimitive.long,
+            chosenAsMain = o["chosenAsMain"]?.jsonPrimitive?.boolean ?: false, // Missing in backups from older versions.
+            standsAlone = o["standsAlone"]?.jsonPrimitive?.boolean ?: false,
         )
     }
 }

@@ -5,14 +5,19 @@ import android.net.Uri
 import com.anurag.dastavez.core.backup.BackupArchive
 import com.anurag.dastavez.core.backup.BackupDocument
 import com.anurag.dastavez.core.classify.Categories
+import com.anurag.dastavez.core.classify.CategoryMatcher
 import com.anurag.dastavez.core.classify.Classification
 import com.anurag.dastavez.core.classify.ClassificationInput
 import com.anurag.dastavez.core.classify.ClassifierChain
 import com.anurag.dastavez.core.classify.OwnerMatcher
-import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.classify.Vehicle
 import com.anurag.dastavez.core.classify.VehicleIds
+import com.anurag.dastavez.core.meaning.Confidence
+import com.anurag.dastavez.core.meaning.Judge
+import com.anurag.dastavez.core.meaning.Judgement
+import com.anurag.dastavez.core.meaning.MeaningLabels
+import com.anurag.dastavez.model.MeaningModel
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
@@ -30,6 +35,8 @@ data class DocumentDraft(
     val warning: String? = null,
     /** Where the scan found it, or null when the user added it. */
     val foundPath: String? = null,
+    /** What it could be instead, when the rules and the model disagree. */
+    val alternative: Classification? = null,
 )
 
 data class RestoreResult(val added: Int, val skipped: Int)
@@ -41,9 +48,10 @@ class DocumentRepository(
     private val found: FoundFileDao,
     private val files: FileStore,
     private val pages: PageReader,
-    private val classifier: ClassifierChain,
+    private val judge: Judge,
     private val aiOnly: ClassifierChain,
     private val settings: AppSettings,
+    private val model: MeaningModel,
 ) {
     private val rules = RuleBasedClassifier()
 
@@ -63,8 +71,14 @@ class DocumentRepository(
                 warning = e.message // It can still be stored without its text.
                 ""
             }
-            val result = classifier.classify(input(text, stored.originalName))
-            DocumentDraft(stored, text, result.classification, warning ?: result.warning)
+            val input = input(text, stored.originalName)
+            val judgement = judge.judge(input)
+            if (judgement.classification != null) {
+                DocumentDraft(stored, text, judgement.classification, warning, alternative = judgement.alternative)
+            } else {
+                val result = aiOnly.classify(input)
+                DocumentDraft(stored, text, result.classification, warning ?: result.warning)
+            }
         }
     }
 
@@ -127,8 +141,11 @@ class DocumentRepository(
     suspend fun autoSave(item: FoundFileEntity): DocumentEntity? = saving.withLock {
         val profile = settings.profile
         if (!settings.autoSave || !profile.isSet) return@withLock null
-        val match = rules.classify(input(item.text, item.name)) ?: return@withLock null
-        if (OwnerMatcher.check(match, item.text, profile) != Ownership.MINE) return@withLock null
+        val input = input(item.text, item.name)
+        val judgement = judgementOf(item, input)
+        val match = judgement.classification ?: return@withLock null
+        val owner = OwnerMatcher.check(match, item.text, profile)
+        if (!Judge.maySaveAlone(judgement, owner, settings.autoSaveLevel, model.isUsable, input.existingCategories)) return@withLock null
         try {
             val draft = prepare(item)
             val id = save(draft, match.title, match.category, match.type, match.expiry, match.vehicleNumber)
@@ -139,24 +156,37 @@ class DocumentRepository(
         }
     }
 
-    /** Applies better rules to files that an older version missed or put in the wrong place. */
+    /** Uses the stored decision, but reads vehicle and dates again, because the user's details may have changed. */
+    private fun judgementOf(item: FoundFileEntity, input: ClassificationInput): Judgement {
+        val source = Classification.Source.entries.firstOrNull { it.name == item.source } ?: Classification.Source.RULES
+        return Judgement(
+            classification = rules.describe(item.type, input, source) ?: item.suggestion(),
+            confidence = Confidence.entries.firstOrNull { it.name == item.confidence } ?: Confidence.GOOD,
+            alternative = item.alternative.ifBlank { null }?.let { rules.describe(it, input, Classification.Source.MODEL) },
+        )
+    }
+
+    suspend fun judge(text: String, fileName: String): Judgement = judge.judge(input(text, fileName))
+
+    /** Sorts the waiting files again when the rules improved, or the model was turned on or off. */
     private suspend fun recheckWaiting() {
-        if (settings.rulesVersion == RuleBasedClassifier.VERSION) return
+        val current = "${RuleBasedClassifier.VERSION}-${model.isUsable}"
+        if (settings.sortedWith == current) return
         val waiting = found.withStatus(FoundFileEntity.UNSURE) + found.withStatus(FoundFileEntity.SUGGESTED)
-        for (item in waiting) {
-            val match = rules.classify(input(item.text, item.name))
-            found.put(
-                item.copy(
-                    status = if (match == null) FoundFileEntity.UNSURE else FoundFileEntity.SUGGESTED,
-                    title = match?.title ?: item.name.substringBeforeLast('.'),
-                    category = match?.category.orEmpty(),
-                    type = match?.type.orEmpty(),
-                    vehicleNumber = match?.vehicleNumber,
-                    expiryEpochDay = match?.expiry?.toEpochDay(),
-                ),
-            )
-        }
-        settings.rulesVersion = RuleBasedClassifier.VERSION
+        for (item in waiting) found.put(item.sorted(judge(item.text, item.name)))
+        settings.sortedWith = "${RuleBasedClassifier.VERSION}-${model.isUsable}" // The model may have failed meanwhile.
+    }
+
+    /** The user settled a disagreement about what a file is. Whose it is may still be open. */
+    suspend fun settle(item: FoundFileEntity, type: String): DocumentEntity? {
+        val input = input(item.text, item.name)
+        val decided = rules.describe(type, input, Classification.Source.RULES)
+            ?: MeaningLabels.all.firstOrNull { it.type == type }?.category?.let {
+                Classification(type, CategoryMatcher.reuseOrCreate(it, input.existingCategories), type, source = Classification.Source.MODEL)
+            } ?: return null
+        val settled = item.sorted(Judgement(decided, Confidence.STRONG))
+        found.put(settled)
+        return autoSave(settled)
     }
 
     suspend fun undoAutoSave() {
@@ -260,12 +290,13 @@ class DocumentRepository(
 
     private fun toBackup(d: DocumentEntity) = BackupDocument(
         d.storedName, d.title, d.category, d.type, d.mimeType, d.sha256, d.text, d.vehicleNumber, d.expiryEpochDay, d.favourite, d.addedAt,
+        d.chosenAsMain, d.standsAlone,
     )
 
     private fun fromBackup(d: BackupDocument, storedName: String) = DocumentEntity(
         title = d.title, category = d.category, type = d.type, storedName = storedName, mimeType = d.mimeType,
         sha256 = d.sha256, text = d.text, vehicleNumber = d.vehicleNumber, expiryEpochDay = d.expiryEpochDay,
-        favourite = d.favourite, addedAt = d.addedAt,
+        favourite = d.favourite, addedAt = d.addedAt, chosenAsMain = d.chosenAsMain, standsAlone = d.standsAlone,
     )
 
     companion object {
@@ -273,6 +304,22 @@ class DocumentRepository(
         fun categories(documents: List<DocumentEntity>): List<String> =
             (Categories.defaults + documents.map { it.category }.sorted()).distinct()
     }
+}
+
+/** Stores a judgement in the row. A null classification puts the file under "Not sure". */
+fun FoundFileEntity.sorted(judgement: Judgement): FoundFileEntity {
+    val match = judgement.classification
+    return copy(
+        status = if (match == null) FoundFileEntity.UNSURE else FoundFileEntity.SUGGESTED,
+        title = match?.title ?: name.substringBeforeLast('.'),
+        category = match?.category.orEmpty(),
+        type = match?.type.orEmpty(),
+        vehicleNumber = match?.vehicleNumber,
+        expiryEpochDay = match?.expiry?.toEpochDay(),
+        confidence = judgement.confidence.name,
+        alternative = judgement.alternative?.type.orEmpty(),
+        source = match?.source?.name.orEmpty(),
+    )
 }
 
 fun FoundFileEntity.suggestion(): Classification? =

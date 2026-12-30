@@ -24,18 +24,24 @@ import com.anurag.dastavez.core.classify.OwnerMatcher
 import com.anurag.dastavez.core.classify.OwnerProfile
 import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.Vehicle
+import com.anurag.dastavez.core.meaning.AutoSaveLevel
 import com.anurag.dastavez.core.packs.FilledSlot
 import com.anurag.dastavez.core.packs.Pack
 import com.anurag.dastavez.core.packs.PackDocument
 import com.anurag.dastavez.core.packs.Packs
 import com.anurag.dastavez.core.packs.Slot
 import com.anurag.dastavez.core.search.SearchableDocument
+import com.anurag.dastavez.core.stacks.Stack
+import com.anurag.dastavez.core.stacks.StackDocument
+import com.anurag.dastavez.core.stacks.Stacks
 import com.anurag.dastavez.data.AiSettings
 import com.anurag.dastavez.data.DocumentDraft
 import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.DocumentRepository
 import com.anurag.dastavez.data.FileTypes
 import com.anurag.dastavez.data.FoundFileEntity
+import com.anurag.dastavez.data.ThemeChoice
+import com.anurag.dastavez.data.name
 import com.anurag.dastavez.data.suggestion
 import com.anurag.dastavez.scan.ScanProgress
 import com.anurag.dastavez.scan.ScanScheduler
@@ -47,6 +53,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Anything that can be shown page by page: a saved document, a found file or one being added. */
+data class PageSource(val key: String, val file: File, val title: String, val text: String, val mimeType: String)
+
 sealed interface Screen {
     data object Home : Screen
     data object Found : Screen
@@ -55,6 +64,7 @@ sealed interface Screen {
     data class VehicleCheck(val number: String) : Screen
     data class PackDetails(val id: String) : Screen
     data object AutoSaved : Screen
+    data class Preview(val path: String) : Screen
     data class Viewer(val id: Long, val from: Screen) : Screen
     data class Edit(val id: Long, val from: Screen) : Screen
 }
@@ -82,6 +92,16 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     val recognized: List<FoundFileEntity> get() = waiting.filter { it.status == FoundFileEntity.SUGGESTED }
     val unsure: List<FoundFileEntity> get() = waiting.filter { it.status == FoundFileEntity.UNSURE }
     val lastScan: Long get() = app.settings.lastScan
+    var theme by mutableStateOf(app.settings.theme); private set
+    var autoSaveLevel by mutableStateOf(app.settings.autoSaveLevel); private set
+    var modelState by mutableStateOf(app.modelStore.state.value); private set
+    var modelOn by mutableStateOf(app.meaningModel.on.value); private set
+    val modelHadProblem: Boolean get() = app.meaningModel.hadProblem
+    val phoneHasEnoughMemory: Boolean get() = app.modelStore.phoneHasEnoughMemory
+    private var stacks by mutableStateOf(emptyMap<Long, Stack>())
+
+    /** One entry per paper. Copies and older versions sit under it. */
+    val papers: List<DocumentEntity> get() = documents.filter { document -> stacks[document.id]?.let { it.main == document.id } ?: true }
     var profile by mutableStateOf(app.settings.profile); private set
     var autoSave by mutableStateOf(app.settings.autoSave); private set
     private var autoSavedIds by mutableStateOf(app.settings.autoSaved)
@@ -96,7 +116,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         get() {
             val ids = aiMatches ?: app.localSearch.rank(query, searchable())
             val byId = documents.associateBy { it.id }
-            return ids.mapNotNull { byId[it] }
+            return ids.mapNotNull { byId[stacks[it]?.main ?: it] }.distinctBy { it.id }
         }
 
     init {
@@ -104,6 +124,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             app.repository.documents.collect {
                 documents = it
                 autoSavedIds = app.settings.autoSaved
+                stacks = withContext(Dispatchers.Default) { stack(it) }
             }
         }
         viewModelScope.launch {
@@ -114,6 +135,14 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             }
         }
         viewModelScope.launch { app.scanner.progress.collect { scanProgress = it } }
+        viewModelScope.launch { app.modelStore.state.collect { modelState = it } }
+        viewModelScope.launch {
+            app.meaningModel.on.collect {
+                val changed = modelOn != it
+                modelOn = it
+                if (changed && storageGranted && lastScan > 0) ScanScheduler.scanNow(app.context) // Sorts the waiting files again.
+            }
+        }
     }
 
     fun showMessage(text: String) { message = text }
@@ -150,7 +179,10 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     private fun next() {
         if (draft != null || busy != null) return
         val uri = pending.removeFirstOrNull() ?: return
-        work("Reading document…") { draft = app.repository.prepare(uri) }
+        work("Reading document…") {
+            draft = app.repository.prepare(uri)
+            releaseModel()
+        }
     }
 
     fun review(file: FoundFileEntity) = work("Opening…") { draft = app.repository.prepare(file) }
@@ -246,6 +278,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             app.repository.linkVehicles()
             val saved = app.repository.autoSave()
             autoSavedIds = app.settings.autoSaved
+            releaseModel()
             message = if (saved.isEmpty()) nothingFound else "Saved ${saved.size} papers that are clearly yours."
         }
     }
@@ -269,15 +302,48 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         autoSavedIds = emptySet()
     }
 
+    private suspend fun releaseModel() {
+        if (scanProgress == null) app.meaningModel.release()
+    }
+
+    fun changeAutoSaveLevel(level: AutoSaveLevel) {
+        autoSaveLevel = level
+        app.settings.autoSaveLevel = level
+        if (autoSave && profile.isSet) matchPapers("Nothing more to save right now.")
+    }
+
+    fun changeTheme(choice: ThemeChoice) {
+        theme = choice
+        app.settings.theme = choice
+    }
+
+    // The on-phone model
+
+    fun downloadModel() = app.modelStore.startDownload()
+
+    fun useModel(on: Boolean) {
+        viewModelScope.launch { if (on) app.meaningModel.turnOn() else app.meaningModel.turnOff() }
+    }
+
+    fun deleteModel() {
+        viewModelScope.launch {
+            app.meaningModel.turnOff()
+            app.modelStore.delete()
+        }
+    }
+
     /** Tells the user why papers are still waiting. */
     fun autoSaveStatus(): String = when {
         !autoSave -> "Automatic saving is off."
         !profile.isSet -> "Nothing is saved for you yet. Add your name and vehicle number in Settings first."
         else -> {
-            val reasons = recognized.groupingBy { question(it) }.eachCount()
+            val unclear = recognized.count { it.alternative.isNotBlank() }
+            val reasons = recognized.filter { it.alternative.isBlank() }.groupingBy { question(it) }.eachCount()
             val notes = listOfNotNull(
                 if (OwnerMatcher.needsFullName(profile.name)) "Add your first and last name in Settings. One name is not enough." else null,
                 if (profile.vehicles.isEmpty()) "Add your bike or car number in Settings to save vehicle papers." else null,
+                if (unclear > 0) "$unclear could be one of two things." else null,
+                reasons[Ownership.MINE]?.let { "$it are yours, but the match is not certain enough." },
                 reasons[Ownership.NAME_NOT_FOUND]?.let { "Your name was not found on $it." },
                 reasons[Ownership.OTHER_VEHICLE]?.let { "$it have a different vehicle number." },
                 reasons[Ownership.NO_VEHICLE_NUMBER]?.let { "No vehicle number was readable on $it." },
@@ -288,6 +354,15 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     /** Why the app did not save this by itself. */
     fun question(file: FoundFileEntity): Ownership? = file.suggestion()?.let { OwnerMatcher.check(it, file.text, profile) }
+
+    fun foundFile(path: String): FoundFileEntity? = waiting.firstOrNull { it.path == path }
+
+    /** The user settled what a file is. The app may still ask whose it is. */
+    fun settle(file: FoundFileEntity, type: String) = work("Saving…") {
+        val saved = app.repository.settle(file, type)
+        autoSavedIds = app.settings.autoSaved
+        if (saved != null) message = "Saved as ${saved.title}."
+    }
 
     /** The user's answer for a vehicle paper. Choosing a vehicle links the paper to its number. */
     fun saveFor(file: FoundFileEntity, vehicle: Vehicle?) = work("Saving…") {
@@ -307,9 +382,41 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     fun fill(pack: Pack): List<FilledSlot> = Packs.fill(
         pack,
-        documents.map { PackDocument(it.id, kindOf(it), it.category, it.vehicleNumber, it.expiryEpochDay, it.addedAt) },
+        papers.map { PackDocument(it.id, kindOf(it), it.category, it.vehicleNumber, it.expiryEpochDay, it.addedAt) },
         LocalDate.now().toEpochDay(),
     )
+
+    // Copies and older versions
+
+    private fun stack(all: List<DocumentEntity>): Map<Long, Stack> = Stacks.build(
+        all.map {
+            StackDocument(
+                it.id, kindOf(it), it.category, it.text, it.vehicleNumber, it.expiryEpochDay, it.mimeType == "application/pdf",
+                it.addedAt, it.chosenAsMain, it.standsAlone,
+            )
+        },
+    ).flatMap { stack -> stack.all.map { it to stack } }.toMap()
+
+    fun stackOf(document: DocumentEntity): Stack? = stacks[document.id]?.takeIf { it.all.size > 1 }
+
+    fun makeMain(document: DocumentEntity) {
+        val stack = stackOf(document) ?: return
+        viewModelScope.launch {
+            (stack.copies + stack.main).mapNotNull(::document).forEach {
+                app.repository.update(it.copy(chosenAsMain = it.id == document.id))
+            }
+            message = "This is now the main copy."
+        }
+    }
+
+    fun separate(document: DocumentEntity) {
+        viewModelScope.launch {
+            app.repository.update(document.copy(standsAlone = true, chosenAsMain = false))
+            message = "It is now listed on its own."
+        }
+    }
+
+    fun sizeOf(document: DocumentEntity): Long = app.files.file(document.storedName).length()
 
     fun document(id: Long?): DocumentEntity? = documents.firstOrNull { it.id == id }
 
@@ -329,13 +436,26 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         viewModelScope.launch { app.repository.delete(document) }
     }
 
-    suspend fun pageCount(document: DocumentEntity): Int = app.pages.pageCount(app.files.file(document.storedName))
-    suspend fun page(document: DocumentEntity, index: Int, width: Int = 1600): Bitmap =
-        app.pages.page(app.files.file(document.storedName), index, width)
+    fun source(document: DocumentEntity) = PageSource(
+        "document-${document.id}", app.files.file(document.storedName), document.title, document.text, document.mimeType,
+    )
+    fun source(file: FoundFileEntity) = PageSource(
+        file.path, File(file.path), file.name.substringBeforeLast('.'), file.text,
+        FileTypes.mimeOf(file.path.substringAfterLast('.')) ?: "application/octet-stream",
+    )
+    fun source(draft: DocumentDraft) = PageSource(
+        draft.file.storedName, app.files.file(draft.file.storedName), draft.file.originalName.substringBeforeLast('.'), draft.text, draft.file.mimeType,
+    )
+
+    suspend fun pageCount(source: PageSource): Int = app.pages.pageCount(source.file)
+    suspend fun page(source: PageSource, index: Int, width: Int = 1600): Bitmap = app.pages.page(source.file, index, width)
+    suspend fun openUri(source: PageSource): Uri = withContext(Dispatchers.IO) { app.files.share(listOf(source.file to source.title)).first() }
+
     private val thumbnails = LruCache<String, Bitmap>(120)
 
     /** A small picture of the first page, or null when the file has none. */
     suspend fun thumbnail(document: DocumentEntity): Bitmap? = thumbnail(document.storedName, app.files.file(document.storedName))
+    suspend fun thumbnail(draft: DocumentDraft): Bitmap? = thumbnail(draft.file.storedName, app.files.file(draft.file.storedName))
     suspend fun thumbnail(file: FoundFileEntity): Bitmap? = thumbnail(file.path, File(file.path))
 
     private suspend fun thumbnail(key: String, file: File): Bitmap? {

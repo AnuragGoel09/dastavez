@@ -22,7 +22,7 @@ data class Classification(
     val isIdentity: Boolean = false,
     val source: Source,
 ) {
-    enum class Source { RULES, AI }
+    enum class Source { RULES, MODEL, AI }
 }
 
 data class ClassificationResult(val classification: Classification?, val warning: String? = null)

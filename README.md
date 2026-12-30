@@ -2,7 +2,14 @@
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.3.2)
+## What it does (0.4)
+
+- Optional on-phone model (EmbeddingGemma 2, 165 MB) that gives a second opinion on what each paper is.
+  When it disagrees with the rules, the app asks instead of guessing
+- Saves without asking based on confidence (Careful, Balanced, Relaxed) and ownership. Both are required
+- Copies of one paper are stacked under one entry. Older versions, such as last year's insurance, are kept apart
+- Open any file before deciding about it
+- Light, dark or phone theme
 
 - Bike and car checks: DL, RC, insurance and PUC, matched by registration number only
 - Packs for job applications, admission and renting, with missing papers shown and one-tap sharing
@@ -17,12 +24,12 @@ A personal Android app to store, organize and find important documents.
 - Edit details, star, share, zoom, expiry reminders, screen lock
 - Encrypted backup and restore
 
-A scan only reads files. It never moves, changes or deletes them, and never uses AI by itself.
+A scan only reads files. It never moves, changes or deletes them, and never uses cloud AI by itself.
 Text is read from Latin script only: 5 pages when you add a file, 3 pages in a scan.
 
 ## Not built yet
 
-- Home screen widget, offline search by meaning, iPhone version
+- Home screen widget, offline search by meaning, AI organizer, Hindi text reading, iPhone version
 
 ## Run it
 
@@ -51,6 +58,7 @@ In the repo's Settings > Secrets and variables > Actions, add `KEYSTORE_BASE64` 
 | Adapter | `GeminiProvider`, `OpenAiCompatibleProvider` | Hide each vendor's API format |
 | Decorator | `RedactingAiProvider` | Masks ID numbers for every provider |
 | Chain of Responsibility | `ClassifierChain` | Free offline rules first, then AI |
+| Adapter in Java | `GemmaEngine` | Keeps a library built with a newer Kotlin away from the Kotlin code |
 | Specification | `Packs`, `OwnerMatcher` | Rules for what belongs where, as plain testable data |
 | Repository | `DocumentRepository` | One entry point to files and the database |
 
@@ -67,10 +75,12 @@ It then appears in Settings. For services with an OpenAI-style API, no code is n
 
 ## Licences
 
-The Inter typeface is bundled under the SIL Open Font License. See `licenses/Inter.txt`.
+The model is licensed under Apache 2.0. The Inter typeface is bundled under the SIL Open Font License. See `licenses/Inter.txt`.
 
 ## Privacy
 
+- The on-phone model is downloaded once from Hugging Face, pinned to one revision and checked by SHA-256.
+  After that it works offline, and document text never leaves the phone for it.
 - Your name and vehicle numbers are stored only on the phone and are never sent to AI.
 - A scan never sends anything to AI. "Suggest with AI" does so for one document, when you tap it.
 - AI is off by default. Once on, unrecognized documents you add yourself are sent for a suggestion. The API key is entered in Settings and encrypted with Android Keystore.

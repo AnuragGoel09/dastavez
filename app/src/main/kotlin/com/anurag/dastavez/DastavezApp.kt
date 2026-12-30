@@ -8,6 +8,8 @@ import com.anurag.dastavez.core.ai.UrlConnectionHttpClient
 import com.anurag.dastavez.core.classify.AiClassifier
 import com.anurag.dastavez.core.classify.ClassifierChain
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
+import com.anurag.dastavez.core.meaning.Judge
+import com.anurag.dastavez.core.meaning.MeaningClassifier
 import com.anurag.dastavez.core.search.AiSearch
 import com.anurag.dastavez.core.search.LocalSearch
 import com.anurag.dastavez.data.AiSettings
@@ -16,6 +18,8 @@ import com.anurag.dastavez.data.DastavezDatabase
 import com.anurag.dastavez.data.DocumentRepository
 import com.anurag.dastavez.data.FileStore
 import com.anurag.dastavez.data.PageReader
+import com.anurag.dastavez.model.MeaningModel
+import com.anurag.dastavez.model.ModelStore
 import com.anurag.dastavez.scan.Notifications
 import com.anurag.dastavez.scan.PhoneScanner
 import com.anurag.dastavez.scan.ScanScheduler
@@ -38,11 +42,13 @@ class AppContainer(val context: Context) {
     val settings = AppSettings(context)
     val files = FileStore(context)
     val pages = PageReader()
+    val modelStore = ModelStore(context)
+    val meaningModel = MeaningModel(context, modelStore)
     val localSearch = LocalSearch()
     val aiSearch = AiSearch(aiSettings::activeProvider)
 
     val database: DastavezDatabase = Room.databaseBuilder(context, DastavezDatabase::class.java, "dastavez.db")
-        .addMigrations(DastavezDatabase.MIGRATION_1_2)
+        .addMigrations(DastavezDatabase.MIGRATION_1_2, DastavezDatabase.MIGRATION_2_3)
         .build()
 
     private val aiClassifier = AiClassifier(aiSettings::activeProvider)
@@ -53,10 +59,11 @@ class AppContainer(val context: Context) {
         found = database.foundFiles(),
         files = files,
         pages = pages,
-        classifier = ClassifierChain(listOf(RuleBasedClassifier(), aiClassifier)),
+        judge = Judge(RuleBasedClassifier(), MeaningClassifier(meaningModel)),
         aiOnly = ClassifierChain(listOf(aiClassifier)),
         settings = settings,
+        model = meaningModel,
     )
 
-    val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository)
+    val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository, meaningModel)
 }

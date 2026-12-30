@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anurag.dastavez.core.stacks.Stack
 import com.anurag.dastavez.data.DocumentEntity
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -151,8 +152,9 @@ fun DocumentRow(viewModel: MainViewModel, document: DocumentEntity, from: Screen
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(document.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val expiry = document.expiryEpochDay
+                val stack = viewModel.stackOf(document)
                 Text(
-                    listOfNotNull(facts.ifBlank { document.category }, expiry?.let(::expiryLabel)).joinToString(" · "),
+                    listOfNotNull(facts.ifBlank { document.category }, expiry?.let(::expiryLabel), stack?.let(::stackLabel)).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (expiresSoon(document)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -192,6 +194,11 @@ fun NumberPlate(number: String, height: Dp = 34.dp) {
 
 /** "XX00AB0000" becomes "XX 00 AB 0000". */
 fun plateText(number: String): String = Regex("(?<=[A-Z])(?=[0-9])|(?<=[0-9])(?=[A-Z])").replace(number, " ")
+
+fun stackLabel(stack: Stack): String = listOfNotNull(
+    if (stack.copies.isEmpty()) null else "${stack.copies.size + 1} copies",
+    if (stack.older.isEmpty()) null else "${stack.older.size} older",
+).joinToString(", ")
 
 fun daysLeft(document: DocumentEntity): Long? = document.expiryEpochDay?.let { it - LocalDate.now().toEpochDay() }
 fun expiresSoon(document: DocumentEntity): Boolean = daysLeft(document)?.let { it <= 30 } ?: false

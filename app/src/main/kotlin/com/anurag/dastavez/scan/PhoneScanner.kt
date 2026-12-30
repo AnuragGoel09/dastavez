@@ -16,10 +16,13 @@ import com.anurag.dastavez.data.FileTypes
 import com.anurag.dastavez.data.FoundFileDao
 import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.PageReader
+import com.anurag.dastavez.data.sorted
+import com.anurag.dastavez.model.MeaningModel
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,7 +40,7 @@ data class ScanSummary(val saved: List<DocumentEntity>, val toCheck: List<FoundF
 /**
  * Finds documents on the phone and suggests where they belong. It only reads files.
  * Results are stored one by one, so an interrupted scan continues where it stopped.
- * Classification uses the offline rules only. A scan never sends anything to AI.
+ * Files are recognized on the phone, by the rules and the optional on-phone model. A scan never uses cloud AI.
  */
 class PhoneScanner(
     private val documents: DocumentDao,
@@ -46,6 +49,7 @@ class PhoneScanner(
     private val pages: PageReader,
     private val settings: AppSettings,
     private val repository: DocumentRepository,
+    private val model: MeaningModel,
 ) {
     private val rules = RuleBasedClassifier()
     private val lock = Mutex()
@@ -59,6 +63,7 @@ class PhoneScanner(
                 run()
             } finally {
                 mutableProgress.value = null
+                withContext(NonCancellable) { model.release() }
             }
         }
     }
@@ -136,23 +141,14 @@ class PhoneScanner(
         } catch (_: Exception) {
             "" // Password protected or damaged. The file name may still tell what it is.
         }
-        val match = rules.classify(repository.input(text, file.name))
+        val judgement = repository.judge(text, file.name)
         return when {
-            match != null -> base.with(match, text)
-            FileTypes.isImage(file.extension) -> base.copy(status = FoundFileEntity.NOT_DOCUMENT)
-            else -> base.copy(title = file.nameWithoutExtension, text = text.take(MAX_FOUND_TEXT))
+            // An ordinary photo is only listed when the rules are sure that it shows a document.
+            FileTypes.isImage(file.extension) && judgement.classification?.source != Classification.Source.RULES ->
+                base.copy(status = FoundFileEntity.NOT_DOCUMENT)
+            else -> base.copy(text = text.take(MAX_FOUND_TEXT)).sorted(judgement)
         }
     }
-
-    private fun FoundFileEntity.with(match: Classification, text: String) = copy(
-        status = FoundFileEntity.SUGGESTED,
-        title = match.title,
-        category = match.category,
-        type = match.type,
-        text = text.take(MAX_FOUND_TEXT),
-        vehicleNumber = match.vehicleNumber,
-        expiryEpochDay = match.expiry?.toEpochDay(),
-    )
 
     private companion object {
         const val MAX_FOUND_TEXT = 20_000 // Many found files are kept in memory at once.

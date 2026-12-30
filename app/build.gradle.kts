@@ -13,8 +13,8 @@ android {
         applicationId = "com.anurag.dastavez"
         minSdk = 28
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.2"
+        versionCode = 6
+        versionName = "0.4.0"
     }
 
     // Set by GitHub Actions. With one permanent key, updates install without losing data.
@@ -34,6 +34,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    packaging { jniLibs { pickFirsts += "**/libc++_shared.so" } }
 }
 
 dependencies {
@@ -56,6 +57,13 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+
+    // Runs the optional on-phone model. It is built with a newer Kotlin, so its Kotlin libraries are left out
+    // and only GemmaEngine.java touches it.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1") {
+        exclude(group = "org.jetbrains.kotlin")
+        exclude(group = "org.jetbrains.kotlinx")
+    }
 
     // The bundled model works offline from the first launch.
     implementation("com.google.mlkit:text-recognition:16.0.1")

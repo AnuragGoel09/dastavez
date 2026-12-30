@@ -38,7 +38,7 @@ import androidx.compose.ui.window.Dialog
 
 @Composable
 fun DastavezRoot(viewModel: MainViewModel, unlocked: Boolean, onUnlock: () -> Unit) {
-    DastavezTheme {
+    DastavezTheme(viewModel.theme) {
         Surface(Modifier.fillMaxSize()) {
             if (unlocked) Content(viewModel) else LockedScreen(onUnlock)
         }
@@ -60,7 +60,7 @@ private fun LockedScreen(onUnlock: () -> Unit) {
 private fun parentOf(screen: Screen): Screen = when (screen) {
     is Screen.Viewer -> screen.from
     is Screen.Edit -> Screen.Viewer(screen.id, screen.from)
-    Screen.AutoSaved -> Screen.Found
+    Screen.AutoSaved, is Screen.Preview -> Screen.Found
     else -> Screen.Home
 }
 
@@ -94,6 +94,7 @@ private fun Content(viewModel: MainViewModel) {
                     Screen.Found -> FoundScreen(viewModel)
                     Screen.Settings -> SettingsScreen(viewModel)
                     Screen.AutoSaved -> AutoSavedScreen(viewModel)
+                    is Screen.Preview -> PreviewScreen(viewModel, screen)
                     is Screen.Category -> CategoryScreen(viewModel, screen)
                     is Screen.VehicleCheck -> VehicleCheckScreen(viewModel, screen)
                     is Screen.PackDetails -> PackScreen(viewModel, screen)

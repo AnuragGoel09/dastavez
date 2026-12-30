@@ -3,10 +3,21 @@ package com.anurag.dastavez.data
 import android.content.Context
 import com.anurag.dastavez.core.classify.OwnerProfile
 import com.anurag.dastavez.core.classify.Vehicle
+import com.anurag.dastavez.core.meaning.AutoSaveLevel
+
+enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 
 /** Simple on/off choices and dates. Secrets are kept in [AiSettings]. */
 class AppSettings(context: Context) {
     private val preferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+
+    var theme: ThemeChoice
+        get() = ThemeChoice.entries.firstOrNull { it.name == preferences.getString("theme", null) } ?: ThemeChoice.SYSTEM
+        set(value) = preferences.edit().putString("theme", value.name).apply()
+
+    var autoSaveLevel: AutoSaveLevel
+        get() = AutoSaveLevel.entries.firstOrNull { it.name == preferences.getString("autoSaveLevel", null) } ?: AutoSaveLevel.BALANCED
+        set(value) = preferences.edit().putString("autoSaveLevel", value.name).apply()
 
     var watchFiles: Boolean
         get() = preferences.getBoolean("watch", false)
@@ -40,10 +51,10 @@ class AppSettings(context: Context) {
         get() = preferences.getStringSet("autoSaved", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         set(value) = preferences.edit().putStringSet("autoSaved", value.map { it.toString() }.toSet()).apply()
 
-    /** The rules version that last looked at the files under "Not sure". */
-    var rulesVersion: Int
-        get() = preferences.getInt("rulesVersion", 0)
-        set(value) = preferences.edit().putInt("rulesVersion", value).apply()
+    /** The rules and model that last sorted the waiting files. A change means that they are sorted again. */
+    var sortedWith: String
+        get() = preferences.getString("sortedWith", "").orEmpty()
+        set(value) = preferences.edit().putString("sortedWith", value).apply()
 
     var lastScan: Long
         get() = preferences.getLong("lastScan", 0)

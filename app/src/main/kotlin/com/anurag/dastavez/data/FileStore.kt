@@ -97,13 +97,14 @@ class FileStore(private val context: Context) {
     }
 
     /** Shares temporary copies with readable names, never the private files themselves. */
-    fun shareUris(documents: List<DocumentEntity>): List<Uri> {
+    fun shareUris(documents: List<DocumentEntity>): List<Uri> = share(documents.map { file(it.storedName) to it.title })
+
+    fun share(items: List<Pair<File, String>>): List<Uri> {
         sharedDirectory.deleteRecursively()
         sharedDirectory.mkdirs()
         val used = mutableSetOf<String>()
-        return documents.map { document ->
-            val source = file(document.storedName)
-            val base = document.title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "Document" }
+        return items.map { (source, title) ->
+            val base = title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().ifEmpty { "Document" }
             val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { used.add(it) }
             val copy = source.copyTo(File(sharedDirectory, "$name.${source.extension}"), overwrite = true)
             FileProvider.getUriForFile(context, "${context.packageName}.files", copy)

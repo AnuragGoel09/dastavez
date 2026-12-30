@@ -79,7 +79,7 @@ fun HomeScreen(viewModel: MainViewModel) {
 
 @Composable
 private fun Overview(viewModel: MainViewModel) {
-    val documents = viewModel.documents
+    val documents = viewModel.papers
     val vehicles = viewModel.profile.vehicles
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
         if (vehicles.isEmpty()) item { SetupPanel(viewModel) }
@@ -265,7 +265,7 @@ private fun SearchResults(viewModel: MainViewModel) {
 @Composable
 fun CategoryScreen(viewModel: MainViewModel, screen: Screen.Category) {
     val add = rememberAddDocument(viewModel)
-    val (key, other) = viewModel.documents.filter { it.category == screen.name }
+    val (key, other) = viewModel.papers.filter { it.category == screen.name }
         .partition { it.favourite || viewModel.kindOf(it) in DocumentKinds.key }
     val order = DocumentKinds.choices
     Column(Modifier.fillMaxSize()) {

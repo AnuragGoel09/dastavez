@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Checkbox
@@ -37,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -70,8 +73,7 @@ fun FoundScreen(viewModel: MainViewModel) {
                 item(key = "group-$category") { GroupHeader(viewModel, category, files) }
                 items(files, key = { it.path }) { file ->
                     val question = viewModel.question(file)
-                    val askVehicle = question == Ownership.OTHER_VEHICLE || question == Ownership.NO_VEHICLE_NUMBER
-                    if (viewModel.profile.isSet && question != Ownership.MINE) QuestionCard(viewModel, file, question, askVehicle)
+                    if (viewModel.profile.isSet || file.alternative.isNotBlank()) QuestionCard(viewModel, file, question)
                     else FoundRow(viewModel, file, selectable = true)
                 }
             }
@@ -80,7 +82,7 @@ fun FoundScreen(viewModel: MainViewModel) {
                     Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Not sure (${viewModel.unsure.size})", style = MaterialTheme.typography.titleMedium)
-                            Text("Tap one to choose where it goes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Tap one to open it and choose where it goes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         TextButton(onClick = { showUnsure = !showUnsure }) { Text(if (showUnsure) "Hide" else "Show") }
                     }
@@ -203,42 +205,85 @@ private fun AutoSavedPanel(viewModel: MainViewModel) {
     }
 }
 
-/** One doubtful paper, one question. */
+/** One doubtful paper, one question. Tap it to look at the file before deciding. */
 @Composable
-private fun QuestionCard(viewModel: MainViewModel, file: FoundFileEntity, question: Ownership?, askVehicle: Boolean) {
-    val vehicles = viewModel.profile.vehicles
+private fun QuestionCard(viewModel: MainViewModel, file: FoundFileEntity, question: Ownership?) {
     Panel(Modifier.padding(vertical = 5.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable { viewModel.review(file) }, verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().clickable { viewModel.screen = Screen.Preview(file.path) }, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             PageThumbnail(file.path, file.category) { viewModel.thumbnail(file) }
             Column(Modifier.weight(1f)) {
-                Text(if (askVehicle) file.type else file.title, style = MaterialTheme.typography.titleMedium)
-                Text(file.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (isVehicleQuestion(question)) file.type else file.title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    when (question) {
-                        Ownership.OTHER_VEHICLE -> "Its vehicle number (${file.vehicleNumber?.let(::plateText)}) is not one of yours."
-                        Ownership.NO_VEHICLE_NUMBER -> "No vehicle number was found on it. Which one is it for?"
-                        else -> "Your name was not found on it."
-                    },
-                    Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall,
+                    file.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Text(questionText(file, question), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall)
             }
+            Icon(Icons.Outlined.Visibility, "Open the file", tint = MaterialTheme.colorScheme.primary)
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (askVehicle && vehicles.isNotEmpty()) {
-                vehicles.forEach { vehicle ->
-                    val twins = vehicles.count { it.kind == vehicle.kind } > 1
-                    Button({ viewModel.saveFor(file, vehicle) }, shape = MaterialTheme.shapes.small) {
-                        Icon(categoryStyle(vehicle.kind).icon, null, Modifier.padding(end = 8.dp).size(19.dp))
-                        Text(if (twins) "${vehicle.kind} ${vehicle.number.takeLast(4)}" else vehicle.kind)
-                    }
+        DecisionButtons(viewModel, file, question)
+    }
+}
+
+private fun isVehicleQuestion(question: Ownership?) = question == Ownership.OTHER_VEHICLE || question == Ownership.NO_VEHICLE_NUMBER
+
+private fun questionText(file: FoundFileEntity, question: Ownership?): String = when {
+    file.status == FoundFileEntity.UNSURE -> "The app does not know what this is."
+    file.alternative.isNotBlank() -> "Is this ${file.type} or ${file.alternative}?"
+    question == Ownership.OTHER_VEHICLE -> "Its vehicle number (${file.vehicleNumber?.let(::plateText)}) is not one of yours."
+    question == Ownership.NO_VEHICLE_NUMBER -> "No vehicle number was found on it. Which one is it for?"
+    question == Ownership.MINE -> "It is yours, but the app is not certain what it is."
+    else -> "Your name was not found on it."
+}
+
+/** The same answers in the list and under the opened file. */
+@Composable
+private fun DecisionButtons(viewModel: MainViewModel, file: FoundFileEntity, question: Ownership?) {
+    val vehicles = viewModel.profile.vehicles
+    val shape = MaterialTheme.shapes.small
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            file.status == FoundFileEntity.UNSURE -> Button({ viewModel.review(file) }, shape = shape) { Text("Choose category") }
+            file.alternative.isNotBlank() -> listOf(file.type, file.alternative).forEach { type ->
+                Button({ viewModel.settle(file, type) }, shape = shape) {
+                    Icon(typeIcon(type), null, Modifier.padding(end = 8.dp).size(19.dp))
+                    Text(type)
                 }
-            } else {
-                Button({ viewModel.saveFor(file, null) }, shape = MaterialTheme.shapes.small) { Text("It's mine") }
             }
-            FilledTonalButton({ viewModel.ignore(listOf(file.path)) }, shape = MaterialTheme.shapes.small) { Text("Not mine") }
+            isVehicleQuestion(question) && vehicles.isNotEmpty() -> vehicles.forEach { vehicle ->
+                val twins = vehicles.count { it.kind == vehicle.kind } > 1
+                Button({ viewModel.saveFor(file, vehicle) }, shape = shape) {
+                    Icon(categoryStyle(vehicle.kind).icon, null, Modifier.padding(end = 8.dp).size(19.dp))
+                    Text(if (twins) "${vehicle.kind} ${vehicle.number.takeLast(4)}" else vehicle.kind)
+                }
+            }
+            else -> Button({ viewModel.saveFor(file, null) }, shape = shape) { Text(if (question == Ownership.MINE) "Save" else "It's mine") }
+        }
+        if (file.status != FoundFileEntity.UNSURE) FilledTonalButton({ viewModel.review(file) }, shape = shape) { Text("Change") }
+        FilledTonalButton({ viewModel.ignore(listOf(file.path)) }, shape = shape) {
+            Text(if (file.status == FoundFileEntity.UNSURE) "Not needed" else "Not mine")
+        }
+    }
+}
+
+/** The whole file, with the question right below it. Closes by itself once the question is settled. */
+@Composable
+fun PreviewScreen(viewModel: MainViewModel, screen: Screen.Preview) {
+    val file = viewModel.foundFile(screen.path)
+    LaunchedEffect(file == null) { if (file == null) viewModel.screen = Screen.Found }
+    if (file == null) return
+    val question = viewModel.question(file)
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(file.name, onBack = { viewModel.screen = Screen.Found })
+        DocumentPages(viewModel, viewModel.source(file), Modifier.weight(1f))
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 12.dp) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp, 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(questionText(file, question), style = MaterialTheme.typography.titleMedium)
+                DecisionButtons(viewModel, file, question)
+            }
         }
     }
 }
@@ -259,7 +304,7 @@ private fun GroupHeader(viewModel: MainViewModel, category: String, files: List<
 @Composable
 private fun FoundRow(viewModel: MainViewModel, file: FoundFileEntity, selectable: Boolean) {
     Row(
-        Modifier.fillMaxWidth().clickable { viewModel.review(file) }.padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().clickable { viewModel.screen = Screen.Preview(file.path) }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectable) Checkbox(file.path in viewModel.selected, { viewModel.toggle(listOf(file.path)) })

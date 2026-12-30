@@ -7,7 +7,6 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -155,7 +154,7 @@ private fun SlotTab(slot: FilledSlot, selected: Boolean, modifier: Modifier, onC
 @Composable
 private fun LightStatusBarIcons() {
     val view = LocalView.current
-    val usual = !isSystemInDarkTheme()
+    val usual = !LocalDark.current
     DisposableEffect(view, usual) {
         val controller = (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.isAppearanceLightStatusBars = false
@@ -191,7 +190,7 @@ private fun VehiclePaper(viewModel: MainViewModel, filled: FilledSlot) {
                     )
                 }
             }
-            DocumentPages(viewModel, document, Modifier.weight(1f))
+            DocumentPages(viewModel, viewModel.source(document), Modifier.weight(1f))
         }
     }
 }

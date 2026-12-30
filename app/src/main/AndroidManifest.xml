@@ -2,7 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Only used when a cloud AI provider is turned on in settings. -->
+    <!-- The on-phone model may ask for a newer Android. It is optional and guarded, so older phones can still install the app. -->
+    <uses-sdk tools:overrideLibrary="com.google.ai.edge.litertlm, com.google.ai.edge.litert" />
+
+    <!-- Used to download the optional on-phone model, and by a cloud AI provider if one is turned on in settings. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Phone scan. The app only reads files with these. -->

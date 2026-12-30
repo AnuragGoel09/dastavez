@@ -1,0 +1,86 @@
+package com.anurag.dastavez.core.meaning
+
+import com.anurag.dastavez.core.classify.Categories
+import com.anurag.dastavez.core.classify.CategoryMatcher
+import com.anurag.dastavez.core.classify.Classification
+import com.anurag.dastavez.core.classify.ClassificationInput
+import com.anurag.dastavez.core.classify.DocumentKinds
+import com.anurag.dastavez.core.classify.Ownership
+import com.anurag.dastavez.core.classify.RuleBasedClassifier
+
+enum class Confidence { STRONG, GOOD, WEAK }
+
+/** [alternative] is set when the rules and the model disagree, so the user can settle it. */
+data class Judgement(val classification: Classification?, val confidence: Confidence, val alternative: Classification? = null)
+
+enum class AutoSaveLevel {
+    /** The rules and the model must agree. */
+    CAREFUL,
+
+    /** Also when only one of them is sure, as long as the other does not object. */
+    BALANCED,
+
+    /** Anything that is probably right. */
+    RELAXED,
+}
+
+/** Combines the exact rules with the model's sense of meaning. Works without the model too. */
+class Judge(private val rules: RuleBasedClassifier, private val meaning: MeaningClassifier) {
+
+    suspend fun judge(input: ClassificationInput): Judgement {
+        val byRule = rules.classify(input)
+        val scores = meaning.rank(input.text, input.fileName)
+        if (scores.isEmpty()) return Judgement(byRule, if (byRule == null) Confidence.WEAK else Confidence.GOOD)
+
+        val best = scores.first()
+        val lead = best.score - (scores.getOrNull(1)?.score ?: 0f)
+        if (byRule == null) {
+            if (best.label.type.isBlank() || lead < SLIGHT) return Judgement(null, Confidence.WEAK)
+            return Judgement(describe(best.label, input), if (lead >= CLEAR) Confidence.STRONG else Confidence.GOOD)
+        }
+
+        val ruleType = base(byRule.type)
+        if (best.label.type == ruleType) return Judgement(byRule, Confidence.STRONG)
+        val ruleScore = scores.firstOrNull { it.label.type == ruleType }?.score
+            ?: return Judgement(byRule, Confidence.GOOD) // The model has no opinion on this type.
+        // A small difference is noise. A clear one means that the rule may have been fooled by a few words.
+        if (best.score - ruleScore < CLEAR) return Judgement(byRule, Confidence.GOOD)
+        return Judgement(byRule, Confidence.WEAK, describe(best.label, input))
+    }
+
+    private fun base(type: String) =
+        if (type == DocumentKinds.CLASS_10 || type == DocumentKinds.CLASS_12) DocumentKinds.MARKSHEET else type
+
+    private fun describe(label: MeaningLabel, input: ClassificationInput): Classification? {
+        if (label.type.isBlank()) return null
+        rules.describe(label.type, input, Classification.Source.MODEL)?.let { return it }
+        val category = CategoryMatcher.reuseOrCreate(label.category ?: return null, input.existingCategories)
+        return Classification(title = label.type, category = category, type = label.type, source = Classification.Source.MODEL)
+    }
+
+    companion object {
+        // Starting values. They need tuning on real documents.
+        private const val SLIGHT = 0.02f
+        private const val CLEAR = 0.05f
+
+        /**
+         * Confidence says what a paper is. Ownership says whose it is. Both are needed to save without asking.
+         * A new category is never created silently.
+         */
+        fun maySaveAlone(judgement: Judgement, owner: Ownership, level: AutoSaveLevel, modelInUse: Boolean, categories: List<String>): Boolean {
+            val found = judgement.classification ?: return false
+            if (owner != Ownership.MINE || judgement.alternative != null) return false
+            if (found.category !in categories && found.category !in fixed) return false
+            return when (level) {
+                AutoSaveLevel.CAREFUL ->
+                    found.source == Classification.Source.RULES && (judgement.confidence == Confidence.STRONG || !modelInUse)
+                AutoSaveLevel.BALANCED ->
+                    if (found.source == Classification.Source.RULES) judgement.confidence != Confidence.WEAK
+                    else judgement.confidence == Confidence.STRONG
+                AutoSaveLevel.RELAXED -> judgement.confidence != Confidence.WEAK
+            }
+        }
+
+        private val fixed = with(Categories) { setOf(BIKE, CAR, HOUSE, EDUCATION, IDENTITY, WORK, FINANCE, BILLS, HEALTH, TRAVEL) }
+    }
+}

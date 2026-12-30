@@ -1,5 +1,6 @@
 package com.anurag.dastavez.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
@@ -29,6 +30,10 @@ data class DocumentEntity(
     val expiryEpochDay: Long?,
     val favourite: Boolean = false,
     val addedAt: Long = System.currentTimeMillis(),
+    /** The user picked this one from several copies. */
+    @ColumnInfo(defaultValue = "0") val chosenAsMain: Boolean = false,
+    /** The user said that this is not a copy of another document. */
+    @ColumnInfo(defaultValue = "0") val standsAlone: Boolean = false,
 )
 
 /** What the app knows about a file on the phone. The file itself is never changed. */
@@ -46,6 +51,12 @@ data class FoundFileEntity(
     val vehicleNumber: String? = null,
     val expiryEpochDay: Long? = null,
     val foundAt: Long = System.currentTimeMillis(),
+    /** A [com.anurag.dastavez.core.meaning.Confidence] name, or empty for files found by older versions. */
+    @ColumnInfo(defaultValue = "") val confidence: String = "",
+    /** The other possible type, when the rules and the model disagree. */
+    @ColumnInfo(defaultValue = "") val alternative: String = "",
+    /** Who recognized it: a Classification.Source name. */
+    @ColumnInfo(defaultValue = "") val source: String = "",
 ) {
     companion object {
         const val SUGGESTED = "SUGGESTED" // The rules recognized it.
@@ -122,12 +133,23 @@ interface FoundFileDao {
 
 data class FoundStamp(val path: String, val size: Long, val modified: Long)
 
-@Database(entities = [DocumentEntity::class, FoundFileEntity::class], version = 2, exportSchema = false)
+@Database(entities = [DocumentEntity::class, FoundFileEntity::class], version = 3, exportSchema = false)
 abstract class DastavezDatabase : RoomDatabase() {
     abstract fun documents(): DocumentDao
     abstract fun foundFiles(): FoundFileDao
 
     companion object {
+        /** Keeps everything saved with versions 0.2 and 0.3. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `documents` ADD COLUMN `chosenAsMain` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `documents` ADD COLUMN `standsAlone` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `found_files` ADD COLUMN `confidence` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `found_files` ADD COLUMN `alternative` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `found_files` ADD COLUMN `source` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         /** Keeps the documents saved with version 0.1. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
