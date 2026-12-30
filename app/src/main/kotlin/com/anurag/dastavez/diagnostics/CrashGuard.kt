@@ -30,6 +30,10 @@ class CrashGuard(private val context: Context) {
         private set
     val modelCrashed: Boolean
 
+    /** The app failed to open twice in a row, so [RescueActivity] opens instead. */
+    var needsRescue: Boolean = false
+        private set
+
     /** Several crashes in a short time. Automatic scans wait until the user starts one. */
     var scansPaused: Boolean
         get() = preferences.getBoolean(PAUSED, false)
@@ -48,7 +52,19 @@ class CrashGuard(private val context: Context) {
         val lately = System.currentTimeMillis() - 15 * 60_000
         if (exits != null && exits.count { it.timestamp > lately && it.isCrash() } >= 3) scansPaused = true
         preferences.edit().putLong(SEEN, System.currentTimeMillis()).remove(WORK).remove(DETAIL).apply()
+        needsRescue = crashed && preferences.getInt(OPENINGS, 0) >= 2
         recordJavaCrashes()
+    }
+
+    /** Called when the main screen starts to open, and again once it has stayed open for a while. */
+    fun opening() {
+        preferences.edit().putInt(OPENINGS, preferences.getInt(OPENINGS, 0) + 1).commit()
+    }
+    fun opened() = preferences.edit().putInt(OPENINGS, 0).apply()
+
+    fun leaveRescue() {
+        needsRescue = false
+        opened()
     }
 
     fun badFileHandled() { badFile = null }
@@ -127,5 +143,6 @@ class CrashGuard(private val context: Context) {
         const val SEEN = "seen"
         const val PAUSED = "paused"
         const val SKIPPED = "skipped"
+        const val OPENINGS = "openings"
     }
 }

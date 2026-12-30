@@ -59,6 +59,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".diagnostics.RescueActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+
         <receiver android:name=".scan.NotificationActions" android:exported="false" />
 
         <service

@@ -26,11 +26,16 @@ import com.anurag.dastavez.scan.PhoneScanner
 import com.anurag.dastavez.scan.ScanScheduler
 
 class DastavezApp : Application() {
-    val container by lazy { AppContainer(this) }
+    val guard by lazy { CrashGuard(this) }
+    val container by lazy { AppContainer(this, guard) }
 
     override fun onCreate() {
         super.onCreate()
-        container.guard // First of all, so it can also record problems during the start.
+        // The guard comes first, so that it can also record problems during the start.
+        if (!guard.needsRescue) startNormally()
+    }
+
+    fun startNormally() {
         Notifications.createChannels(this)
         ScanScheduler.startRegularCheck(this)
         if (container.settings.watchFiles) ScanScheduler.watch(this)
@@ -38,8 +43,7 @@ class DastavezApp : Application() {
 }
 
 /** Manual dependency injection: every object is created and connected here. */
-class AppContainer(val context: Context) {
-    val guard = CrashGuard(context)
+class AppContainer(val context: Context, val guard: CrashGuard) {
     val providers = AiProviderRegistry(UrlConnectionHttpClient())
     val aiSettings = AiSettings(context, providers)
     val settings = AppSettings(context)

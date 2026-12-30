@@ -83,6 +83,7 @@ object ScanScheduler {
 
 class ScanWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
+        if ((applicationContext as DastavezApp).guard.needsRescue) return Result.success() // The next check runs as usual.
         val app = (applicationContext as DastavezApp).container
         val mode = inputData.getString(MODE)
         val watching = app.settings.watchFiles

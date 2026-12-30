@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
+import com.anurag.dastavez.diagnostics.RescueActivity
 import com.anurag.dastavez.ui.DastavezRoot
 import com.anurag.dastavez.ui.MainViewModel
 import com.anurag.dastavez.ui.Screen
@@ -26,9 +27,17 @@ class MainActivity : FragmentActivity() {
     private val viewModel: MainViewModel by viewModels { MainViewModel.Factory }
     private var unlocked by mutableStateOf(false)
     private var stoppedAt = 0L
+    private val guard get() = (application as DastavezApp).guard
+    private val staysOpen = Runnable { guard.opened() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (guard.needsRescue) {
+            startActivity(Intent(this, RescueActivity::class.java))
+            finish()
+            return
+        }
+        guard.opening()
         // Hides documents from screenshots and the recent apps screen.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
@@ -44,11 +53,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
+        window.decorView.removeCallbacks(staysOpen)
         stoppedAt = SystemClock.elapsedRealtime()
     }
 
     override fun onResume() {
         super.onResume()
+        window.decorView.postDelayed(staysOpen, 8_000)
         viewModel.refreshAccess()
     }
 

@@ -2,10 +2,11 @@
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.4.3)
+## What it does (0.4.4)
 
 - Crash protection: a file or model that closes the app is left alone next time, and repeated crashes pause automatic
-  scans. Settings > Problem report shows why the app closed
+  scans. Settings > Problem report shows why the app closed, and a rescue screen
+  shows it when the app cannot start
 
 - Notifications with an icon and colour per kind: expiry reminders, papers saved for you (with Undo), papers that
   need an answer, and live scan progress with Stop. A locked phone shows no details
