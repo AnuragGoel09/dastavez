@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -37,16 +38,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.anurag.dastavez.R
 import com.anurag.dastavez.core.stacks.Stack
 import com.anurag.dastavez.data.DocumentEntity
 import java.time.LocalDate
@@ -211,5 +215,17 @@ fun expiryLabel(epochDay: Long): String {
         days == 1L -> "Expires tomorrow"
         days <= 30 -> "Expires in $days days"
         else -> "Valid till " + LocalDate.ofEpochDay(epochDay).format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+    }
+}
+
+/** The launcher icon, drawn from the same picture so the two always match. */
+@Composable
+fun AppLogo(size: Dp) {
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size * 0.24f)).background(Brush.linearGradient(listOf(Color(0xFF34497F), Color(0xFF1A2750)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        // The launcher crops a third of the picture away, so it is drawn that much larger here.
+        Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(size * 1.5f))
     }
 }

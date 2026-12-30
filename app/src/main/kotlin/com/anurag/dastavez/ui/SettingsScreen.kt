@@ -168,7 +168,7 @@ private fun ProblemPanel(viewModel: MainViewModel) {
             text = { Text(text, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
             confirmButton = {
                 TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Dastavez report", text))
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tuck report", text))
                     viewModel.showMessage("Report copied.")
                     report = null
                 }) { Text("Copy") }
@@ -263,7 +263,7 @@ private fun BackupPanel(viewModel: MainViewModel) {
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { create.launch("Dastavez backup.dastavez") }, enabled = viewModel.documents.isNotEmpty()) { Text("Back up") }
+            Button(onClick = { create.launch("Tuck backup.tuck") }, enabled = viewModel.documents.isNotEmpty()) { Text("Back up") }
             OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }) { Text("Restore") }
         }
     }

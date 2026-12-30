@@ -202,11 +202,11 @@ object Notifications {
             .setLargeIcon(tile(context, icon, color))
             .setColor(color)
             .setAutoCancel(true)
-            // A locked phone shows only that Dastavez has news, not which paper it is about.
+            // A locked phone shows only that Tuck has news, not which paper it is about.
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(
                 NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_notification).setColor(color)
-                    .setContentTitle("Dastavez").setContentText("Unlock to see the details.").build(),
+                    .setContentTitle("Tuck").setContentText("Unlock to see the details.").build(),
             )
 
     /** Changing papers from a locked phone needs an unlock first. */

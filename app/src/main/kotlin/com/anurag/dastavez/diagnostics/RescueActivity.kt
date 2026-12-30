@@ -29,10 +29,10 @@ class RescueActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(space, space, space, space)
-            addView(paragraph("Dastavez could not start", 22f, bold = true))
+            addView(paragraph("Tuck could not start", 22f, bold = true))
             addView(paragraph("Your papers are still saved. Do not uninstall the app or clear its data. Copy the report below to find out what went wrong.", 15f))
             addView(button("Copy report") {
-                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Dastavez report", report))
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tuck report", report))
                 Toast.makeText(context, "Report copied", Toast.LENGTH_SHORT).show()
             })
             addView(button("Try again without the smart model") {

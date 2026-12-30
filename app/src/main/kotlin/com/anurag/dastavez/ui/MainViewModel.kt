@@ -144,7 +144,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 selected = selected.filter { it in paths }.toSet()
             }
         }
-        if (app.guard.crashed) message = "Dastavez closed unexpectedly last time. See Settings, Problem report."
+        if (app.guard.crashed) message = "Tuck closed unexpectedly last time. See Settings, Problem report."
         viewModelScope.launch { app.scanner.progress.collect { scanProgress = it } }
         viewModelScope.launch { app.modelStore.state.collect { modelState = it } }
         viewModelScope.launch {

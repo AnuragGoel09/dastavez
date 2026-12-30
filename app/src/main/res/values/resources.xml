@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Dastavez</string>
+    <string name="app_name">Tuck</string>
     <style name="Theme.Dastavez" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

@@ -101,7 +101,7 @@ class CrashGuard(private val context: Context) {
 
     /** Text the user can read and share. It holds no document text, but may name a file. */
     fun report(): String = buildString {
-        appendLine("Dastavez ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}")
+        appendLine("Tuck ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}")
         val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
         recentExits().orEmpty().forEach { exit ->
             appendLine("${format.format(Date(exit.timestamp))}: ${exit.reasonName()} (memory ${exit.pss / 1024} MB) ${exit.description.orEmpty().take(300)}")

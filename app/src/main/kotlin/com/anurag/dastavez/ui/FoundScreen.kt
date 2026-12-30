@@ -108,7 +108,7 @@ private fun AccessPanel(viewModel: MainViewModel) {
     Panel {
         Text("Find the documents already on your phone", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Dastavez can look through Downloads, WhatsApp and your other folders for papers such as your RC, marksheets and rent agreement. " +
+            "Tuck can look through Downloads, WhatsApp and your other folders for papers such as your RC, marksheets and rent agreement. " +
                 "It needs Android's access to all files for this.",
         )
         Text(

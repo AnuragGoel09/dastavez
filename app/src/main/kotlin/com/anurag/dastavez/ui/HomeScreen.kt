@@ -71,7 +71,7 @@ fun HomeScreen(viewModel: MainViewModel) {
     val add = rememberAddDocument(viewModel)
     Column(Modifier.fillMaxSize()) {
         val name = viewModel.profile.name.substringBefore(' ')
-        ScreenHeader(if (name.isBlank()) "Dastavez" else "Hi, $name") { AddButton { viewModel.wantFor(null); add() } }
+        ScreenHeader(if (name.isBlank()) "Tuck" else "Hi, $name") { AddButton { viewModel.wantFor(null); add() } }
         SearchBox(viewModel)
         if (viewModel.query.isNotBlank()) SearchResults(viewModel) else Overview(viewModel)
     }
@@ -137,7 +137,7 @@ private fun CategoryButton(name: String, modifier: Modifier, onClick: () -> Unit
 @Composable
 private fun SetupPanel(viewModel: MainViewModel) {
     Panel(color = MaterialTheme.colorScheme.primaryContainer) {
-        Text("Tell Dastavez what is yours", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Text("Tell Tuck what is yours", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
         Text(
             "Add your name and your bike or car number. Your papers are then saved for you, and bike and car papers stay apart.",
             color = MaterialTheme.colorScheme.onPrimaryContainer,

@@ -88,7 +88,7 @@ class MainActivity : FragmentActivity() {
         }
         BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback).authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Unlock Dastavez")
+                .setTitle("Unlock Tuck")
                 .setAllowedAuthenticators(allowed)
                 .build(),
         )

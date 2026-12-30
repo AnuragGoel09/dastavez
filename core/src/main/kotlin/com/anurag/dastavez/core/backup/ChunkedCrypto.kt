@@ -40,10 +40,10 @@ internal object ChunkedCrypto {
         val salt = ByteArray(16)
         try {
             val magic = ByteArray(MAGIC.size).also(data::readFully)
-            if (!magic.contentEquals(MAGIC)) throw IOException("This is not a Dastavez backup.")
+            if (!magic.contentEquals(MAGIC)) throw IOException("This is not a Tuck backup.")
             data.readFully(salt)
         } catch (e: EOFException) {
-            throw IOException("This is not a Dastavez backup.", e)
+            throw IOException("This is not a Tuck backup.", e)
         }
         return Decrypting(data, key(password, salt))
     }

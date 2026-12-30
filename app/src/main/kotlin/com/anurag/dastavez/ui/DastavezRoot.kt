@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -51,8 +50,8 @@ private fun LockedScreen(onUnlock: () -> Unit) {
         Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
-        Icon(Icons.Outlined.Lock, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
-        Text("Dastavez is locked", style = MaterialTheme.typography.titleLarge)
+        AppLogo(88.dp)
+        Text("Tuck is locked", style = MaterialTheme.typography.titleLarge)
         Button(onClick = onUnlock) { Text("Unlock") }
     }
 }

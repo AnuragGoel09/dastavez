@@ -1,8 +1,10 @@
-# Dastavez
+# Tuck
+
+Called Dastavez until 0.4.5. The code, package and key keep that name, so updates install over the old app and old backups still open.
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.4.6)
+## What it does (0.4.7)
 
 - Crash protection: a file or model that closes the app is left alone next time, and repeated crashes pause automatic
   scans. Settings > Problem report shows why the app closed, and a rescue screen

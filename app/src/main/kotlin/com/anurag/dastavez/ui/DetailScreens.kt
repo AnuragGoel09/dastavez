@@ -284,7 +284,7 @@ fun ViewerScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Scr
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete \"${document.title}\"?") },
-            text = { Text("The copy in Dastavez is removed for good. The original file is not touched.") },
+            text = { Text("The copy in Tuck is removed for good. The original file is not touched.") },
             confirmButton = { TextButton(onClick = { viewModel.delete(document, screen.from) }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
