@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.anurag.dastavez.DastavezApp
 import com.anurag.dastavez.core.meaning.TextEmbedder
+import com.anurag.dastavez.diagnostics.CrashGuard
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -163,17 +164,15 @@ class ModelDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
 }
 
 /** Runs the model on the phone. No text ever leaves it. Any problem means "no opinion", never a crash loop. */
-class MeaningModel(context: Context, private val store: ModelStore) : TextEmbedder {
+class MeaningModel(private val context: Context, private val store: ModelStore, private val guard: CrashGuard) : TextEmbedder {
     private val preferences = context.getSharedPreferences("model-use", Context.MODE_PRIVATE)
     private val lock = Mutex()
     private var engine: GemmaEngine? = null
     private val mutableOn: MutableStateFlow<Boolean>
 
     init {
-        // The mark is still there if the app died while the model was starting. Do not try again by itself.
-        if (preferences.getBoolean(STARTING, false)) {
-            preferences.edit().putBoolean(STARTING, false).putBoolean(ON, false).putBoolean(PROBLEM, true).apply()
-        }
+        // The app died while the model was working. Do not try again by itself.
+        if (guard.modelCrashed) preferences.edit().putBoolean(ON, false).putBoolean(PROBLEM, true).apply()
         mutableOn = MutableStateFlow(preferences.getBoolean(ON, false))
     }
 
@@ -196,6 +195,8 @@ class MeaningModel(context: Context, private val store: ModelStore) : TextEmbedd
     override suspend fun embed(text: String): FloatArray? = lock.withLock {
         if (!isUsable) return@withLock null
         withContext(Dispatchers.Default) {
+            if (engine == null && !enoughFreeMemory()) return@withContext null // The rules alone decide this time.
+            guard.begin(CrashGuard.Work.MODEL)
             try {
                 val ready = engine ?: start()
                 try {
@@ -207,20 +208,25 @@ class MeaningModel(context: Context, private val store: ModelStore) : TextEmbedd
                 throw e
             } catch (e: Throwable) { // Also covers a missing native library on unusual phones.
                 Log.w("MeaningModel", "The model is not usable on this phone", e)
-                preferences.edit().putBoolean(ON, false).putBoolean(PROBLEM, true).putBoolean(STARTING, false).apply()
+                preferences.edit().putBoolean(ON, false).putBoolean(PROBLEM, true).apply()
                 mutableOn.value = false
                 null
+            } finally {
+                guard.end()
             }
         }
     }
 
     private fun start(): GemmaEngine {
-        preferences.edit().putBoolean(STARTING, true).commit() // Written at once, in case the next line kills the app.
         val created = GemmaEngine(store.file.path, store.cacheDirectory.path)
-        created.embed("Test")
-        preferences.edit().putBoolean(STARTING, false).commit()
         engine = created
         return created
+    }
+
+    private fun enoughFreeMemory(): Boolean {
+        val memory = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+        return !memory.lowMemory && memory.availMem > 700_000_000L
     }
 
     /** Gives the memory back when a scan is over. */
@@ -235,7 +241,6 @@ class MeaningModel(context: Context, private val store: ModelStore) : TextEmbedd
 
     private companion object {
         const val ON = "on"
-        const val STARTING = "starting"
         const val PROBLEM = "problem"
     }
 }

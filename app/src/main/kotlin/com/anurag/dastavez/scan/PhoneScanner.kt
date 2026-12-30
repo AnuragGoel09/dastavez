@@ -17,6 +17,7 @@ import com.anurag.dastavez.data.FoundFileDao
 import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.PageReader
 import com.anurag.dastavez.data.sorted
+import com.anurag.dastavez.diagnostics.CrashGuard
 import com.anurag.dastavez.model.MeaningModel
 import java.io.File
 import java.io.IOException
@@ -50,6 +51,7 @@ class PhoneScanner(
     private val settings: AppSettings,
     private val repository: DocumentRepository,
     private val model: MeaningModel,
+    private val guard: CrashGuard,
 ) {
     private val rules = RuleBasedClassifier()
     private val lock = Mutex()
@@ -73,6 +75,7 @@ class PhoneScanner(
         // Without this check, a storage problem would look as if every file had been deleted.
         if (root.listFiles() == null) throw IOException("Could not read the phone's storage.")
 
+        skipBadFile()
         val current = list(root)
         val diff = ScanRules.diff(found.stamps().map { FileStamp(it.path, it.size, it.modified) }, current)
         val recognized = mutableListOf<FoundFileEntity>()
@@ -85,7 +88,7 @@ class PhoneScanner(
                 val result = examine(stamp)
                 if (result.status == FoundFileEntity.SUGGESTED) {
                     val document = repository.autoSave(result)
-                    if (document != null) saved += document else recognized += result
+                    if (document != null) saved += document else recognized += result.copy(text = "")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -101,7 +104,18 @@ class PhoneScanner(
         settings.lastScan = System.currentTimeMillis()
         saved += repository.autoSave() // A chassis number learned during this scan can settle earlier files.
         val hashes = saved.map { it.sha256 }.toSet()
-        return ScanSummary(saved, recognized.filter { it.sha256 !in hashes })
+        val toCheck = recognized.filter { it.sha256 !in hashes }
+        return ScanSummary(saved, if (toCheck.size == 1) toCheck.map { repository.complete(it) } else toCheck)
+    }
+
+    /** The app died while reading this file, so it is not opened again unless it changes. */
+    private suspend fun skipBadFile() {
+        val path = guard.badFile ?: return
+        val file = File(path)
+        if (file.exists()) {
+            found.put(FoundFileEntity(path, file.length(), file.lastModified(), "unreadable:$path", FoundFileEntity.NOT_DOCUMENT))
+        }
+        guard.badFileHandled()
     }
 
     private fun list(root: File): List<FileStamp> =
@@ -130,6 +144,7 @@ class PhoneScanner(
     }
 
     private suspend fun read(file: File, base: FoundFileEntity): FoundFileEntity {
+        guard.begin(CrashGuard.Work.READING, file.path)
         val text = try {
             // Page 1 is usually enough. Later pages are read only when the owner is still unclear.
             pages.readText(file, maxPages = 3) { soFar ->
@@ -140,6 +155,10 @@ class PhoneScanner(
             throw e
         } catch (_: Exception) {
             "" // Password protected or damaged. The file name may still tell what it is.
+        } catch (_: OutOfMemoryError) {
+            "" // One huge page must not stop the scan.
+        } finally {
+            guard.end()
         }
         val judgement = repository.judge(text, file.name)
         return when {

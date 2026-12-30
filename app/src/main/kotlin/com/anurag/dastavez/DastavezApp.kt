@@ -18,6 +18,7 @@ import com.anurag.dastavez.data.DastavezDatabase
 import com.anurag.dastavez.data.DocumentRepository
 import com.anurag.dastavez.data.FileStore
 import com.anurag.dastavez.data.PageReader
+import com.anurag.dastavez.diagnostics.CrashGuard
 import com.anurag.dastavez.model.MeaningModel
 import com.anurag.dastavez.model.ModelStore
 import com.anurag.dastavez.scan.Notifications
@@ -29,6 +30,7 @@ class DastavezApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        container.guard // First of all, so it can also record problems during the start.
         Notifications.createChannels(this)
         ScanScheduler.startRegularCheck(this)
         if (container.settings.watchFiles) ScanScheduler.watch(this)
@@ -37,13 +39,14 @@ class DastavezApp : Application() {
 
 /** Manual dependency injection: every object is created and connected here. */
 class AppContainer(val context: Context) {
+    val guard = CrashGuard(context)
     val providers = AiProviderRegistry(UrlConnectionHttpClient())
     val aiSettings = AiSettings(context, providers)
     val settings = AppSettings(context)
     val files = FileStore(context)
     val pages = PageReader()
     val modelStore = ModelStore(context)
-    val meaningModel = MeaningModel(context, modelStore)
+    val meaningModel = MeaningModel(context, modelStore, guard)
     val localSearch = LocalSearch()
     val aiSearch = AiSearch(aiSettings::activeProvider)
 
@@ -65,5 +68,5 @@ class AppContainer(val context: Context) {
         model = meaningModel,
     )
 
-    val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository, meaningModel)
+    val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository, meaningModel, guard)
 }

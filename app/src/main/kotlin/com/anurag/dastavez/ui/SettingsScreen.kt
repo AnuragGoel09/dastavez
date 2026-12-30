@@ -1,5 +1,7 @@
 package com.anurag.dastavez.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -36,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +53,7 @@ import com.anurag.dastavez.core.meaning.AutoSaveLevel
 import com.anurag.dastavez.data.AiSettings
 import com.anurag.dastavez.data.ThemeChoice
 import com.anurag.dastavez.model.ModelState
+import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(viewModel: MainViewModel) {
@@ -70,6 +74,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 Text("Bring back files you ignored in Phone scan.")
                 OutlinedButton(onClick = viewModel::showIgnoredAgain) { Text("Check them again") }
             }
+            ProblemPanel(viewModel)
         }
     }
 }
@@ -140,6 +145,36 @@ private fun AppearancePanel(viewModel: MainViewModel) {
         if (viewModel.theme == ThemeChoice.SYSTEM) {
             Text("Follows your phone's setting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun ProblemPanel(viewModel: MainViewModel) {
+    var report by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    Panel {
+        Text("Problem report", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Shows why the app closed. It holds no text from your documents, but may name a file. Nothing is sent by itself.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(onClick = { scope.launch { report = viewModel.problemReport() } }) { Text("Show report") }
+    }
+    report?.let { text ->
+        AlertDialog(
+            onDismissRequest = { report = null },
+            title = { Text("Problem report") },
+            text = { Text(text, Modifier.verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
+            confirmButton = {
+                TextButton(onClick = {
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Dastavez report", text))
+                    viewModel.showMessage("Report copied.")
+                    report = null
+                }) { Text("Copy") }
+            },
+            dismissButton = { TextButton(onClick = { report = null }) { Text("Close") } },
+        )
     }
 }
 

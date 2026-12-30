@@ -42,7 +42,6 @@ import com.anurag.dastavez.data.FileTypes
 import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.ThemeChoice
 import com.anurag.dastavez.data.name
-import com.anurag.dastavez.data.suggestion
 import com.anurag.dastavez.scan.Notifications
 import com.anurag.dastavez.scan.ScanProgress
 import com.anurag.dastavez.scan.ScanScheduler
@@ -51,6 +50,7 @@ import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -126,17 +126,25 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             app.repository.documents.collect {
                 documents = it
                 autoSavedIds = app.settings.autoSaved
-                stacks = withContext(Dispatchers.Default) { stack(it) }
+                stacks = try {
+                    withContext(Dispatchers.Default) { stack(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyMap() // Papers are then listed one by one, which is better than not at all.
+                }
             }
         }
         viewModelScope.launch {
-            app.repository.waiting.collect { items ->
+            app.repository.waiting.conflate().collect { items ->
+                answerQuestions(items)
                 waiting = items
                 waitingLoaded = true
                 val paths = items.map { it.path }.toSet()
                 selected = selected.filter { it in paths }.toSet()
             }
         }
+        if (app.guard.crashed) message = "Dastavez closed unexpectedly last time. See Settings, Problem report."
         viewModelScope.launch { app.scanner.progress.collect { scanProgress = it } }
         viewModelScope.launch { app.modelStore.state.collect { modelState = it } }
         viewModelScope.launch {
@@ -147,6 +155,11 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
             }
         }
     }
+
+    // Problems
+
+    val scansPaused: Boolean get() = app.guard.scansPaused
+    suspend fun problemReport(): String = withContext(Dispatchers.IO) { app.guard.report() }
 
     fun showMessage(text: String) { message = text }
     fun messageShown() { message = null }
@@ -229,7 +242,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     fun startScan() {
         if (app.settings.lastScan == 0L) changeWatching(true)
-        ScanScheduler.scanNow(app.context, byUser = true)
+        if (scanProgress == null) ScanScheduler.scanNow(app.context, byUser = true)
     }
 
     fun changeWatching(on: Boolean) {
@@ -279,6 +292,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     private fun matchPapers(nothingFound: String) {
         work("Matching your papers…") {
+            answerQuestions(waiting)
             app.repository.linkVehicles()
             val saved = app.repository.autoSave()
             autoSavedIds = app.settings.autoSaved
@@ -357,7 +371,20 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     /** Why the app did not save this by itself. */
-    fun question(file: FoundFileEntity): Ownership? = file.suggestion()?.let { OwnerMatcher.check(it, file.text, profile) }
+    fun question(file: FoundFileEntity): Ownership? = questions[file.path]?.second
+
+    /** Worked out in the background once per file, because it reads the whole text. */
+    private var questions by mutableStateOf(emptyMap<String, Pair<String, Ownership?>>())
+
+    private suspend fun answerQuestions(items: List<FoundFileEntity>) {
+        val before = questions
+        questions = withContext(Dispatchers.Default) {
+            items.associate { item ->
+                val state = "${item.sha256}|${item.type}|${item.vehicleNumber}|${profile.hashCode()}"
+                item.path to (before[item.path]?.takeIf { it.first == state } ?: (state to app.repository.ownership(item)))
+            }
+        }
+    }
 
     /** False until the list was read once, so an opened notification does not look like a missing file. */
     var waitingLoaded by mutableStateOf(false); private set
@@ -452,6 +479,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         file.path, File(file.path), file.name.substringBeforeLast('.'), file.text,
         FileTypes.mimeOf(file.path.substringAfterLast('.')) ?: "application/octet-stream",
     )
+    suspend fun complete(file: FoundFileEntity): FoundFileEntity = app.repository.complete(file)
     fun source(draft: DocumentDraft) = PageSource(
         draft.file.storedName, app.files.file(draft.file.storedName), draft.file.originalName.substringBeforeLast('.'), draft.text, draft.file.mimeType,
     )

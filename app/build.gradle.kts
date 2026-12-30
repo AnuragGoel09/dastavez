@@ -13,8 +13,8 @@ android {
         applicationId = "com.anurag.dastavez"
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4.2"
+        versionCode = 9
+        versionName = "0.4.3"
     }
 
     // Set by GitHub Actions. With one permanent key, updates install without losing data.
@@ -33,7 +33,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     packaging { jniLibs { pickFirsts += "**/libc++_shared.so" } }
 }
 

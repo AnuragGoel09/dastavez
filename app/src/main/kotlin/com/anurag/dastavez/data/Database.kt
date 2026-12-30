@@ -93,7 +93,11 @@ interface DocumentDao {
 
 @Dao
 interface FoundFileDao {
-    @Query("SELECT * FROM found_files WHERE status IN ('SUGGESTED', 'UNSURE') ORDER BY modified DESC")
+    /** For lists. The text is left out, because hundreds of files with their text would fill the memory. */
+    @Query(
+        "SELECT path, size, modified, sha256, status, title, category, type, '' AS text, vehicleNumber, expiryEpochDay, foundAt, " +
+            "confidence, alternative, source FROM found_files WHERE status IN ('SUGGESTED', 'UNSURE') ORDER BY modified DESC",
+    )
     fun observeWaiting(): Flow<List<FoundFileEntity>>
 
     @Query("SELECT * FROM found_files WHERE path = :path")
@@ -118,8 +122,8 @@ interface FoundFileDao {
     @Query("UPDATE found_files SET status = 'SUGGESTED', confidence = 'WEAK' WHERE sha256 = :hash AND status = 'SAVED' AND category != ''")
     suspend fun reopen(hash: String)
 
-    @Query("SELECT * FROM found_files WHERE status = :status")
-    suspend fun withStatus(status: String): List<FoundFileEntity>
+    @Query("SELECT path FROM found_files WHERE status = :status")
+    suspend fun pathsWithStatus(status: String): List<String>
 
     @Query("DELETE FROM found_files WHERE path = :path")
     suspend fun delete(path: String)

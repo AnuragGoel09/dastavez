@@ -48,7 +48,9 @@ object ScanScheduler {
         // A tap replaces a quiet scan that is waiting or running. Finished files are not read again.
         WorkManager.getInstance(context).enqueueUniqueWork(
             NOW, if (byUser) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<ScanWorker>().setInputData(mode(if (byUser) ScanWorker.USER else ScanWorker.OPEN)).build(),
+            OneTimeWorkRequestBuilder<ScanWorker>().setInputData(mode(if (byUser) ScanWorker.USER else ScanWorker.OPEN))
+                .setInitialDelay(if (byUser) 0L else 5L, TimeUnit.SECONDS) // Lets the app open first.
+                .build(),
         )
     }
 
@@ -84,7 +86,8 @@ class ScanWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         val app = (applicationContext as DastavezApp).container
         val mode = inputData.getString(MODE)
         val watching = app.settings.watchFiles
-        if (StorageAccess.granted(applicationContext) && (mode == OPEN || mode == USER || watching)) {
+        if (mode == USER) app.guard.scansPaused = false
+        if (!app.guard.scansPaused && StorageAccess.granted(applicationContext) && (mode == OPEN || mode == USER || watching)) {
             try {
                 val summary = if (mode == USER) scanWithProgress(app) else app.scanner.scan()
                 if (mode != OPEN) Notifications.finished(applicationContext, summary, byUser = mode == USER)

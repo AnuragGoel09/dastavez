@@ -10,6 +10,7 @@ import com.anurag.dastavez.core.classify.Classification
 import com.anurag.dastavez.core.classify.ClassificationInput
 import com.anurag.dastavez.core.classify.ClassifierChain
 import com.anurag.dastavez.core.classify.OwnerMatcher
+import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.classify.Vehicle
 import com.anurag.dastavez.core.classify.VehicleIds
@@ -82,9 +83,19 @@ class DocumentRepository(
         }
     }
 
+    /** Lists hold files without their text. This reads the whole row. */
+    suspend fun complete(file: FoundFileEntity): FoundFileEntity = found.find(file.path) ?: file
+
+    /** Whose paper a listed file is. */
+    suspend fun ownership(listed: FoundFileEntity): Ownership? {
+        val file = complete(listed)
+        return file.suggestion()?.let { OwnerMatcher.check(it, file.text, settings.profile) }
+    }
+
     suspend fun prepare(file: FoundFileEntity): DocumentDraft = withContext(Dispatchers.IO) {
-        val stored = files.import(File(file.path))
-        keepOnlyIfSuccessful(stored) { DocumentDraft(stored, file.text, file.suggestion(), foundPath = file.path) }
+        val full = complete(file)
+        val stored = files.import(File(full.path))
+        keepOnlyIfSuccessful(stored) { DocumentDraft(stored, full.text, full.suggestion(), foundPath = full.path) }
     }
 
     private suspend fun keepOnlyIfSuccessful(stored: StoredFile, block: suspend () -> DocumentDraft): DocumentDraft {
@@ -134,7 +145,7 @@ class DocumentRepository(
     suspend fun autoSave(): List<DocumentEntity> {
         recheckWaiting()
         if (!settings.autoSave || !settings.profile.isSet) return emptyList()
-        return found.withStatus(FoundFileEntity.SUGGESTED).mapNotNull { autoSave(it) }
+        return found.pathsWithStatus(FoundFileEntity.SUGGESTED).mapNotNull { path -> found.find(path)?.let { autoSave(it) } }
     }
 
     /** Saves one file right away, so an interrupted scan keeps what it has done. Null when it is not clearly the user's. */
@@ -172,13 +183,17 @@ class DocumentRepository(
     private suspend fun recheckWaiting() {
         val current = "${RuleBasedClassifier.VERSION}-${model.isUsable}"
         if (settings.sortedWith == current) return
-        val waiting = found.withStatus(FoundFileEntity.UNSURE) + found.withStatus(FoundFileEntity.SUGGESTED)
-        for (item in waiting) found.put(item.sorted(judge(item.text, item.name)))
+        val waiting = found.pathsWithStatus(FoundFileEntity.UNSURE) + found.pathsWithStatus(FoundFileEntity.SUGGESTED)
+        for (path in waiting) {
+            val item = found.find(path) ?: continue
+            found.put(item.sorted(judge(item.text, item.name)))
+        }
         settings.sortedWith = "${RuleBasedClassifier.VERSION}-${model.isUsable}" // The model may have failed meanwhile.
     }
 
     /** The user settled a disagreement about what a file is. Whose it is may still be open. */
-    suspend fun settle(item: FoundFileEntity, type: String): DocumentEntity? {
+    suspend fun settle(listed: FoundFileEntity, type: String): DocumentEntity? {
+        val item = complete(listed)
         val input = input(item.text, item.name)
         val decided = rules.describe(type, input, Classification.Source.RULES)
             ?: MeaningLabels.all.firstOrNull { it.type == type }?.category?.let {

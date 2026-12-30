@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -161,6 +162,9 @@ private fun ScanPanel(viewModel: MainViewModel) {
                 else "Last checked ${DateUtils.getRelativeTimeSpanString(viewModel.lastScan, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}",
                 style = MaterialTheme.typography.titleMedium,
             )
+            if (viewModel.scansPaused) {
+                Text("Automatic scans are paused because the app closed several times. Tap below to try again.", color = MaterialTheme.colorScheme.error)
+            }
             Button(onClick = { allowNotifications(); viewModel.startScan() }) {
                 Text(if (viewModel.lastScan == 0L) "Scan my phone" else "Scan again")
             }
@@ -278,7 +282,8 @@ fun PreviewScreen(viewModel: MainViewModel, screen: Screen.Preview) {
     val question = viewModel.question(file)
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(file.name, onBack = { viewModel.screen = Screen.Found })
-        DocumentPages(viewModel, viewModel.source(file), Modifier.weight(1f))
+        val full by produceState(file, file.path) { value = viewModel.complete(file) }
+        DocumentPages(viewModel, viewModel.source(full), Modifier.weight(1f))
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 12.dp) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp, 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(questionText(file, question), style = MaterialTheme.typography.titleMedium)
