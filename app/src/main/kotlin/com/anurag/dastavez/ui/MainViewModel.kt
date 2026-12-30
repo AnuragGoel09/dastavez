@@ -43,6 +43,7 @@ import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.ThemeChoice
 import com.anurag.dastavez.data.name
 import com.anurag.dastavez.data.suggestion
+import com.anurag.dastavez.scan.Notifications
 import com.anurag.dastavez.scan.ScanProgress
 import com.anurag.dastavez.scan.ScanScheduler
 import com.anurag.dastavez.scan.StorageAccess
@@ -80,6 +81,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     var busy by mutableStateOf<String?>(null); private set
     var message by mutableStateOf<String?>(null); private set
     var storageGranted by mutableStateOf(StorageAccess.granted(app.context)); private set
+    var notificationsOn by mutableStateOf(Notifications.allowed(app.context)); private set
     var watching by mutableStateOf(app.settings.watchFiles); private set
     var includePhotos by mutableStateOf(app.settings.includePhotos); private set
     var lastBackup by mutableStateOf(app.settings.lastBackup); private set
@@ -130,6 +132,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         viewModelScope.launch {
             app.repository.waiting.collect { items ->
                 waiting = items
+                waitingLoaded = true
                 val paths = items.map { it.path }.toSet()
                 selected = selected.filter { it in paths }.toSet()
             }
@@ -220,12 +223,13 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     /** Called whenever the app comes to the front, for example after the permission screen. */
     fun refreshAccess() {
         storageGranted = StorageAccess.granted(app.context)
+        notificationsOn = Notifications.allowed(app.context)
         if (storageGranted && watching) ScanScheduler.scanNow(app.context)
     }
 
     fun startScan() {
         if (app.settings.lastScan == 0L) changeWatching(true)
-        ScanScheduler.scanNow(app.context)
+        ScanScheduler.scanNow(app.context, byUser = true)
     }
 
     fun changeWatching(on: Boolean) {
@@ -354,6 +358,11 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     /** Why the app did not save this by itself. */
     fun question(file: FoundFileEntity): Ownership? = file.suggestion()?.let { OwnerMatcher.check(it, file.text, profile) }
+
+    /** False until the list was read once, so an opened notification does not look like a missing file. */
+    var waitingLoaded by mutableStateOf(false); private set
+
+    fun openFound(path: String) { screen = Screen.Preview(path) }
 
     fun foundFile(path: String): FoundFileEntity? = waiting.firstOrNull { it.path == path }
 

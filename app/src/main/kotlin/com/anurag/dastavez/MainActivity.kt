@@ -84,7 +84,13 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handle(intent: Intent) {
-        if (intent.getBooleanExtra(OPEN_FOUND, false)) viewModel.screen = Screen.Found
+        val path = intent.getStringExtra(OPEN_FILE)
+        val document = intent.getLongExtra(OPEN_DOCUMENT, 0)
+        when {
+            path != null -> viewModel.openFound(path)
+            document > 0 -> viewModel.screen = Screen.Viewer(document, Screen.Home)
+            intent.getBooleanExtra(OPEN_FOUND, false) -> viewModel.screen = Screen.Found
+        }
         importShared(intent)
     }
 
@@ -102,6 +108,8 @@ class MainActivity : FragmentActivity() {
 
     companion object {
         const val OPEN_FOUND = "open_found"
+        const val OPEN_FILE = "open_file"
+        const val OPEN_DOCUMENT = "open_document"
         private const val LOCK_AFTER_MS = 60_000L
     }
 }

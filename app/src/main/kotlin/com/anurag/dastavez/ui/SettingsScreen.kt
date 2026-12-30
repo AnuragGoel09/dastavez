@@ -1,6 +1,8 @@
 package com.anurag.dastavez.ui
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.anurag.dastavez.core.ai.AiConfig
@@ -59,6 +62,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             ProfilePanel(viewModel)
             AppearancePanel(viewModel)
             RecognitionPanel(viewModel)
+            NotificationPanel(viewModel)
             BackupPanel(viewModel)
             AiPanel(viewModel)
             Panel {
@@ -136,6 +140,23 @@ private fun AppearancePanel(viewModel: MainViewModel) {
         if (viewModel.theme == ThemeChoice.SYSTEM) {
             Text("Follows your phone's setting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun NotificationPanel(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    Panel {
+        Text("Notifications", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (viewModel.notificationsOn) "You hear about expiring papers, papers saved for you and papers that need your answer."
+            else "Notifications are off, so you will not hear about expiring or new papers.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (viewModel.notificationsOn) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        )
+        OutlinedButton(onClick = {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }) { Text(if (viewModel.notificationsOn) "Choose which ones" else "Turn on") }
     }
 }
 

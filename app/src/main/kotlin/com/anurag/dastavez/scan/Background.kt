@@ -1,33 +1,32 @@
 package com.anurag.dastavez.scan
 
 import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.anurag.dastavez.AppContainer
 import com.anurag.dastavez.DastavezApp
-import com.anurag.dastavez.MainActivity
-import com.anurag.dastavez.R
 import java.io.IOException
-import java.time.LocalDate
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object StorageAccess {
     fun granted(context: Context): Boolean =
@@ -44,9 +43,12 @@ object ScanScheduler {
     private const val WATCH = "scan-watch"
     private const val DAILY = "scan-regular"
 
-    fun scanNow(context: Context) {
+    /** [byUser] is true when the user tapped a scan button. Such a scan shows its progress as a notification. */
+    fun scanNow(context: Context, byUser: Boolean = false) {
+        // A tap replaces a quiet scan that is waiting or running. Finished files are not read again.
         WorkManager.getInstance(context).enqueueUniqueWork(
-            NOW, ExistingWorkPolicy.KEEP, OneTimeWorkRequestBuilder<ScanWorker>().setInputData(mode(ScanWorker.OPEN)).build(),
+            NOW, if (byUser) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<ScanWorker>().setInputData(mode(if (byUser) ScanWorker.USER else ScanWorker.OPEN)).build(),
         )
     }
 
@@ -82,10 +84,10 @@ class ScanWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         val app = (applicationContext as DastavezApp).container
         val mode = inputData.getString(MODE)
         val watching = app.settings.watchFiles
-        if (StorageAccess.granted(applicationContext) && (mode == OPEN || watching)) {
+        if (StorageAccess.granted(applicationContext) && (mode == OPEN || mode == USER || watching)) {
             try {
-                val summary = app.scanner.scan()
-                if (mode != OPEN) Notifications.found(applicationContext, summary)
+                val summary = if (mode == USER) scanWithProgress(app) else app.scanner.scan()
+                if (mode != OPEN) Notifications.finished(applicationContext, summary, byUser = mode == USER)
             } catch (_: IOException) {
                 // The next check tries again.
             }
@@ -96,79 +98,43 @@ class ScanWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         return Result.success()
     }
 
+    /** Keeps a long scan alive while the app is closed, and shows how far it is. */
+    private suspend fun scanWithProgress(app: AppContainer): ScanSummary = coroutineScope {
+        try {
+            setForeground(progressInfo(null))
+        } catch (_: IllegalStateException) {
+            // Android refused because the app is no longer on screen. The scan still runs, just without the notification.
+        }
+        val updates = launch {
+            var shown = -1
+            app.scanner.progress.collect { progress ->
+                val percent = if (progress == null || progress.total == 0) 0 else progress.done * 100 / progress.total
+                if (progress != null && percent != shown) { // At most a hundred updates, or Android starts to drop them.
+                    shown = percent
+                    Notifications.updateProgress(applicationContext, progress, id)
+                }
+            }
+        }
+        try {
+            app.scanner.scan()
+        } finally {
+            withContext(NonCancellable) { updates.cancelAndJoin() } // Also when the user tapped Stop.
+            Notifications.clearProgress(applicationContext)
+        }
+    }
+
+    override suspend fun getForegroundInfo() = progressInfo(null)
+
+    private fun progressInfo(progress: ScanProgress?) = ForegroundInfo(
+        Notifications.PROGRESS_ID, Notifications.progress(applicationContext, progress, id),
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0,
+    )
+
     companion object {
         const val MODE = "mode"
+        const val USER = "user"
         const val OPEN = "open"
         const val CHANGE = "change"
         const val REGULAR = "regular"
-    }
-}
-
-object Notifications {
-    private const val FOUND = "found"
-    private const val EXPIRY = "expiry"
-    private val reminderDays = listOf(1, 7, 30)
-
-    fun createChannels(context: Context) {
-        context.getSystemService(NotificationManager::class.java).createNotificationChannels(
-            listOf(
-                NotificationChannel(FOUND, "New documents", NotificationManager.IMPORTANCE_DEFAULT),
-                NotificationChannel(EXPIRY, "Expiry reminders", NotificationManager.IMPORTANCE_HIGH),
-            ),
-        )
-    }
-
-    fun found(context: Context, summary: ScanSummary) {
-        if (summary.saved.isNotEmpty()) {
-            val one = summary.saved.singleOrNull()
-            show(
-                context, FOUND, 2,
-                title = if (one != null) "Saved: ${one.title}" else "Saved ${summary.saved.size} documents",
-                text = "Tap to see or undo.",
-                openFound = true,
-            )
-        }
-        val files = summary.toCheck
-        if (files.isEmpty()) return
-        val single = files.singleOrNull()
-        show(
-            context, FOUND, 1,
-            title = if (single != null) "Looks like: ${single.title}" else "${files.size} new documents found",
-            text = "Tap to tell Dastavez where it belongs.",
-            openFound = true,
-        )
-    }
-
-    suspend fun expiring(context: Context) {
-        val app = (context.applicationContext as DastavezApp).container
-        val today = LocalDate.now().toEpochDay()
-        app.database.documents().getAll().forEach { document ->
-            val expiry = document.expiryEpochDay ?: return@forEach
-            val left = expiry - today
-            val step = reminderDays.firstOrNull { left in 0..it.toLong() } ?: return@forEach
-            if (step >= app.settings.remindedDays(document.id, expiry)) return@forEach
-            val date = when (left) { 0L -> "today"; 1L -> "tomorrow"; else -> "in $left days" }
-            show(context, EXPIRY, 1000 + document.id.toInt(), "${document.title} expires $date", "Renew it, then save the new one.", false)
-            app.settings.setReminded(document.id, expiry, step)
-        }
-    }
-
-    private fun show(context: Context, channel: String, id: Int, title: String, text: String, openFound: Boolean) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-        val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.OPEN_FOUND, openFound)
-        val tap = PendingIntent.getActivity(
-            context, if (openFound) 1 else 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val notification = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(tap)
-            .setAutoCancel(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .build()
-        NotificationManagerCompat.from(context).notify(id, notification)
     }
 }

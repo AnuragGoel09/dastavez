@@ -189,13 +189,12 @@ class DocumentRepository(
         return autoSave(settled)
     }
 
-    suspend fun undoAutoSave() {
-        val ids = settings.autoSaved
+    suspend fun undoAutoSave(ids: Set<Long> = settings.autoSaved) {
         dao.getAll().filter { it.id in ids }.forEach {
             delete(it)
             found.reopen(it.sha256)
         }
-        settings.autoSaved = emptySet()
+        settings.autoSaved = settings.autoSaved - ids
     }
 
     /** Links older documents to a vehicle once its number is known. A number that is already set is never changed. */

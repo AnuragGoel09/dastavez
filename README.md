@@ -2,7 +2,10 @@
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.4)
+## What it does (0.4.1)
+
+- Notifications with an icon and colour per kind: expiry reminders, papers saved for you (with Undo), papers that
+  need an answer, and live scan progress with Stop. A locked phone shows no details
 
 - Optional on-phone model (EmbeddingGemma 2, 165 MB) that gives a second opinion on what each paper is.
   When it disagrees with the rules, the app asks instead of guessing

@@ -273,7 +273,7 @@ private fun DecisionButtons(viewModel: MainViewModel, file: FoundFileEntity, que
 @Composable
 fun PreviewScreen(viewModel: MainViewModel, screen: Screen.Preview) {
     val file = viewModel.foundFile(screen.path)
-    LaunchedEffect(file == null) { if (file == null) viewModel.screen = Screen.Found }
+    LaunchedEffect(file == null, viewModel.waitingLoaded) { if (file == null && viewModel.waitingLoaded) viewModel.screen = Screen.Found }
     if (file == null) return
     val question = viewModel.question(file)
     Column(Modifier.fillMaxSize()) {
