@@ -120,7 +120,7 @@ class ScanWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
             }
         }
         try {
-            app.scanner.scan()
+            app.scanner.scan(byUser = true)
         } finally {
             withContext(NonCancellable) { updates.cancelAndJoin() } // Also when the user tapped Stop.
             Notifications.clearProgress(applicationContext)

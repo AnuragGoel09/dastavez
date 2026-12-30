@@ -86,6 +86,15 @@ class AppSettings(context: Context) {
         get() = preferences.getString("sortedWith", "").orEmpty()
         set(value) = preferences.edit().putString("sortedWith", value).apply()
 
+    /** Files already sorted again for [resortingFor], so an interrupted round continues instead of starting over. */
+    var resorted: Set<String>
+        get() = preferences.getStringSet("resorted", emptySet()).orEmpty().toSet()
+        set(value) = preferences.edit().putStringSet("resorted", value).apply()
+
+    var resortingFor: String
+        get() = preferences.getString("resortingFor", "").orEmpty()
+        set(value) = preferences.edit().putString("resortingFor", value).apply()
+
     /** The rules that last looked over the saved ID cards. */
     var savedCheckedWith: Int
         get() = preferences.getInt("savedCheckedWith", 0)

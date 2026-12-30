@@ -182,7 +182,7 @@ private fun ScanPanel(viewModel: MainViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 IconTile(Icons.Outlined.PhoneAndroid, MaterialTheme.colorScheme.primary)
                 Column(Modifier.weight(1f)) {
-                    Text("Checking your files", style = MaterialTheme.typography.titleMedium)
+                    Text(if (progress.sorting) "Sorting what was found" else "Checking your files", style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (progress.total == 0) "Looking for files…" else "${progress.done} of ${progress.total} done",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

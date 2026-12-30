@@ -10,6 +10,7 @@ import com.anurag.dastavez.core.classify.Classification
 import com.anurag.dastavez.core.classify.ClassificationInput
 import com.anurag.dastavez.core.classify.ClassifierChain
 import com.anurag.dastavez.core.classify.OwnerMatcher
+import com.anurag.dastavez.core.classify.OwnerProfile
 import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.classify.Vehicle
@@ -24,10 +25,12 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 
 /** A copied file waiting for the user to confirm its details. */
 data class DocumentDraft(
@@ -126,6 +129,7 @@ class DocumentRepository(
     suspend fun save(
         draft: DocumentDraft, title: String, category: String, type: String, expiry: LocalDate?, vehicleNumber: String?,
     ): Long {
+        learned = null
         val id = dao.insert(
             DocumentEntity(
                 title = title.trim(),
@@ -139,6 +143,7 @@ class DocumentRepository(
                 expiryEpochDay = expiry?.toEpochDay(),
             ),
         )
+        learned = null
         found.markSaved(draft.file.sha256)
         return id
     }
@@ -147,8 +152,8 @@ class DocumentRepository(
      * Saves the found files that are clearly the user's own, and nothing else.
      * Checking again each time means a new name or vehicle number also works for older results.
      */
-    suspend fun autoSave(): List<DocumentEntity> {
-        recheckWaiting()
+    suspend fun autoSave(onProgress: (Int, Int) -> Unit = { _, _ -> }): List<DocumentEntity> {
+        recheckWaiting(onProgress)
         recheckSavedIdCards()
         if (!settings.autoSave || !settings.profile.isSet) return emptyList()
         return found.pathsWithStatus(FoundFileEntity.SUGGESTED).mapNotNull { path -> found.find(path)?.let { autoSave(it) } }
@@ -185,16 +190,36 @@ class DocumentRepository(
 
     suspend fun judge(text: String, fileName: String): Judgement = judge.judge(input(text, fileName))
 
-    /** Sorts the waiting files again when the rules improved, or the model was turned on or off. */
-    private suspend fun recheckWaiting() {
+    /**
+     * Sorts the waiting files again when the rules improved, or the model was turned on or off.
+     * Phones stop long work in the background, so finished files are remembered and the next round continues from there.
+     */
+    private suspend fun recheckWaiting(onProgress: (Int, Int) -> Unit) {
         val current = "${RuleBasedClassifier.VERSION}-${model.isUsable}"
         if (settings.sortedWith == current) return
+        val onlyRulesChanged = settings.sortedWith.substringAfter('-', "") == "${model.isUsable}"
+        if (settings.resortingFor != current) {
+            settings.resorted = emptySet()
+            settings.resortingFor = current
+        }
+        val done = settings.resorted.toMutableSet()
         val waiting = found.pathsWithStatus(FoundFileEntity.UNSURE) + found.pathsWithStatus(FoundFileEntity.SUGGESTED)
-        for (path in waiting) {
-            val item = found.find(path) ?: continue
-            found.put(item.sorted(judge(item.text, item.name)))
+        waiting.forEachIndexed { index, path ->
+            coroutineContext.ensureActive()
+            onProgress(index, waiting.size)
+            if (path in done) return@forEachIndexed
+            found.find(path)?.let { item ->
+                // The model is slow. When the rules still say the same, its earlier opinion holds.
+                val before = if (item.source == Classification.Source.RULES.name) item.type else null
+                val sameAnswer = onlyRulesChanged && rules.classify(input(item.text, item.name))?.type == before
+                if (!sameAnswer) found.put(item.sorted(judge(item.text, item.name)))
+            }
+            done += path
+            if (done.size % 10 == 0) settings.resorted = done
         }
         settings.sortedWith = "${RuleBasedClassifier.VERSION}-${model.isUsable}" // The model may have failed meanwhile.
+        settings.resorted = emptySet()
+        settings.resortingFor = ""
     }
 
     /**
@@ -207,8 +232,10 @@ class DocumentRepository(
             if (document.type !in RuleBasedClassifier.idCards || document.title != document.type) continue
             val now = rules.classify(input(document.text, document.title)) ?: continue
             if (now.type == document.type) continue
+            learned = null
             dao.update(document.copy(title = now.title, category = now.category, type = now.type, expiryEpochDay = now.expiry?.toEpochDay()))
         }
+        learned = null
         settings.savedCheckedWith = RuleBasedClassifier.VERSION
     }
 
@@ -241,8 +268,10 @@ class DocumentRepository(
             val vehicle = own.entries.firstOrNull { VehicleIds.appearsIn(document.text, it.key) }?.value
                 ?: (if (document.vehicleNumber == null) VehicleNames.find(document.text, document.title, own) else null)
                 ?: return@forEach
+            learned = null
             dao.update(document.copy(vehicleNumber = vehicle.number, category = vehicle.kind))
         }
+        learned = null
     }
 
     /**
@@ -273,6 +302,7 @@ class DocumentRepository(
     /** The user corrected a vehicle. Its papers move along, or they would no longer match the plate. */
     suspend fun changeVehicle(old: Vehicle, new: Vehicle) {
         dao.getAll().filter { it.vehicleNumber == old.number }.forEach { document ->
+            learned = null
             dao.update(
                 document.copy(
                     vehicleNumber = new.number,
@@ -281,6 +311,7 @@ class DocumentRepository(
                 ),
             )
         }
+        learned = null
     }
 
     /** Saves many found files with their suggested details. Returns how many could not be saved. */
@@ -310,17 +341,30 @@ class DocumentRepository(
 
     suspend fun discard(draft: DocumentDraft) = withContext(Dispatchers.IO) { files.delete(draft.file.storedName) }
 
-    suspend fun update(document: DocumentEntity) = dao.update(document)
+    suspend fun update(document: DocumentEntity) {
+        dao.update(document)
+        learned = null
+    }
 
     suspend fun delete(document: DocumentEntity) = withContext(Dispatchers.IO) {
         dao.delete(document)
+        learned = null
         files.delete(document.storedName)
     }
 
     suspend fun input(text: String, fileName: String): ClassificationInput {
-        val saved = dao.getAll()
-        return ClassificationInput(text, fileName, categories(saved), vehicleCategories(saved), ownVehicles(saved))
+        val profile = settings.profile
+        val known = learned?.takeIf { it.first == profile }?.second ?: dao.getAll().let { saved ->
+            ClassificationInput("", "", categories(saved), vehicleCategories(saved), ownVehicles(saved)).also { learned = profile to it }
+        }
+        return known.copy(text = text, fileName = fileName)
     }
+
+    /**
+     * What the saved documents teach the rules. Working it out reads the text of every document, so a scan of
+     * hundreds of files must not repeat it for each one. Forgotten whenever a document changes.
+     */
+    @Volatile private var learned: Pair<OwnerProfile, ClassificationInput>? = null
 
     /** Registration numbers from the profile, plus chassis numbers seen on papers of those vehicles. */
     private fun ownVehicles(saved: List<DocumentEntity>): Map<String, Vehicle> {
@@ -365,6 +409,7 @@ class DocumentRepository(
             throw e
         }
         restored.forEach { dao.insert(it); found.markSaved(it.sha256) }
+        learned = null
         RestoreResult(restored.size, skipped)
     }
 

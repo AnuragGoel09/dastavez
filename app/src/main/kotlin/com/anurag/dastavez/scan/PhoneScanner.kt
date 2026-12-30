@@ -1,6 +1,7 @@
 package com.anurag.dastavez.scan
 
 import android.os.Environment
+import android.util.Log
 import com.anurag.dastavez.core.classify.Classification
 import com.anurag.dastavez.core.classify.OwnerMatcher
 import com.anurag.dastavez.core.classify.Ownership
@@ -33,7 +34,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
-data class ScanProgress(val done: Int, val total: Int)
+/** [sorting] means that files found earlier are being sorted again, not read. */
+data class ScanProgress(val done: Int, val total: Int, val sorting: Boolean = false)
 
 /** [saved] were clearly the user's own. [toCheck] were recognized but need an answer. */
 data class ScanSummary(val saved: List<DocumentEntity>, val toCheck: List<FoundFileEntity>)
@@ -58,10 +60,11 @@ class PhoneScanner(
     private val mutableProgress = MutableStateFlow<ScanProgress?>(null)
     val progress: StateFlow<ScanProgress?> = mutableProgress.asStateFlow()
 
-    suspend fun scan(): ScanSummary = lock.withLock {
+    /** A scan the user did not start shows itself only when there is something to do. */
+    suspend fun scan(byUser: Boolean = false): ScanSummary = lock.withLock {
         withContext(Dispatchers.IO) {
             try {
-                mutableProgress.value = ScanProgress(0, 0)
+                if (byUser) mutableProgress.value = ScanProgress(0, 0)
                 run()
             } finally {
                 mutableProgress.value = null
@@ -79,7 +82,7 @@ class PhoneScanner(
         val current = list(root)
         val diff = ScanRules.diff(found.stamps().map { FileStamp(it.path, it.size, it.modified) }, current)
         val recognized = mutableListOf<FoundFileEntity>()
-        val saved = repository.autoSave().toMutableList() // Results of earlier, unfinished scans come first.
+        val saved = repository.autoSave { done, total -> mutableProgress.value = ScanProgress(done, total, sorting = true) }.toMutableList() // Results of earlier, unfinished scans come first.
         diff.toRead.forEachIndexed { index, stamp ->
             coroutineContext.ensureActive()
             // Counts files finished in earlier runs too, so reopening the app does not restart the number.
@@ -94,6 +97,10 @@ class PhoneScanner(
                 throw e
             } catch (_: IOException) {
                 // The file was removed or is locked right now. The next scan tries again.
+            } catch (e: RuntimeException) {
+                // Otherwise this one file would end every scan at the same place.
+                Log.w("PhoneScanner", "A file could not be examined", e)
+                found.put(FoundFileEntity(stamp.path, stamp.size, stamp.modified, "unreadable:${stamp.path}", FoundFileEntity.NOT_DOCUMENT))
             }
         }
         diff.gone.forEach { path ->

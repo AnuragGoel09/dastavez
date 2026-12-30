@@ -13,8 +13,8 @@ android {
         applicationId = "com.anurag.dastavez"
         minSdk = 28
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.5.1"
+        versionCode = 16
+        versionName = "0.5.2"
     }
 
     // Set by GitHub Actions. With one permanent key, updates install without losing data.

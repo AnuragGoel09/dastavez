@@ -74,7 +74,7 @@ object Notifications {
     fun progress(context: Context, progress: ScanProgress?, work: UUID): Notification {
         val known = progress != null && progress.total > 0
         return builder(context, PROGRESS, R.drawable.ic_type_scan, blue)
-            .setContentTitle("Checking your files")
+            .setContentTitle(if (progress?.sorting == true) "Sorting what was found" else "Checking your files")
             .setContentText(if (known) "${progress!!.done} of ${progress.total} done" else "Looking for files…")
             .setProgress(progress?.total ?: 0, progress?.done ?: 0, !known)
             .setOngoing(true)

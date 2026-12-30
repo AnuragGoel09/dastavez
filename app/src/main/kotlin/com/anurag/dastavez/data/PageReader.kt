@@ -15,6 +15,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Turns PDFs and images into page pictures, and reads their text on the phone. */
 class PageReader {
@@ -55,7 +56,10 @@ class PageReader {
 
     private suspend fun recognize(file: File, index: Int): String {
         val bitmap = page(file, index)
-        return recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text.also { bitmap.recycle() }
+        // One difficult page must not hold up a whole scan. After a timeout the reader may still use the picture, so it is not recycled.
+        val text = withTimeoutOrNull(MAX_PAGE_TIME) { recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text } ?: return ""
+        bitmap.recycle()
+        return text
     }
 
     private fun <T> openPdf(file: File, block: (PdfRenderer) -> T): T {
@@ -87,5 +91,6 @@ class PageReader {
 
     private companion object {
         const val MAX_TEXT = 50_000
+        const val MAX_PAGE_TIME = 30_000L
     }
 }
