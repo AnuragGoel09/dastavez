@@ -91,10 +91,15 @@ class RuleBasedClassifier : DocumentClassifier {
     override suspend fun classify(input: ClassificationInput): Classification? {
         val name = readableName(input)
         val rule = textRules.firstOrNull { it.matches(input.text) }
+            ?: accessoryInvoice(input, name)
             ?: nameRules.firstOrNull { it.matches(name) }
             ?: return null
         return describe(rule.type, input, Classification.Source.RULES)
     }
+
+    /** A bill for a crash guard names the bike, but has no engine or chassis number. */
+    private fun accessoryInvoice(input: ClassificationInput, name: String): Rule? =
+        if (bill.containsMatchIn(input.text) && VehicleNames.find(input.text, name, input.ownVehicles) != null) textRules.first { it.type == "Invoice" } else null
 
     /** Fills in title, category, dates and vehicle for a type, however that type was decided. Null for unknown types. */
     fun describe(type: String, input: ClassificationInput, source: Classification.Source): Classification? {
@@ -102,7 +107,9 @@ class RuleBasedClassifier : DocumentClassifier {
         val rule = textRules.firstOrNull { it.type == base } ?: return null
         val name = readableName(input)
         val isVehicle = rule.category == null
-        val own = if (isVehicle) input.ownVehicles.entries.firstOrNull { VehicleIds.appearsIn(input.text, it.key) }?.value else null
+        val byNumber = if (isVehicle) input.ownVehicles.entries.firstOrNull { VehicleIds.appearsIn(input.text, it.key) }?.value else null
+        val byName = if (isVehicle && byNumber == null) VehicleNames.find(input.text, name, input.ownVehicles) else null
+        val own = byNumber ?: byName
         val category = rule.category ?: own?.kind ?: vehicleCategory(input, name)
         val refined = DocumentKinds.refine(type, input.text + " " + name)
         return Classification(
@@ -113,6 +120,7 @@ class RuleBasedClassifier : DocumentClassifier {
             vehicleNumber = if (isVehicle) own?.number ?: VehicleIds.registration(input.text) else null,
             isIdentity = rule.isIdentity,
             source = source,
+            byVehicleName = byName != null,
         )
     }
 
@@ -129,10 +137,11 @@ class RuleBasedClassifier : DocumentClassifier {
 
     companion object {
         /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
-        const val VERSION = 4
+        const val VERSION = 5
 
         val vehicleTypes = setOf("PUC", "Insurance", "Service Bill", "Invoice", "RC")
         private val withExpiry = setOf("PUC", "Insurance", "RC", "Driving Licence", "Passport", "Health Insurance", "Rent Agreement")
+        private val bill = Regex("invoice|bill of supply|cash memo|bill no", RegexOption.IGNORE_CASE)
         private fun word(pattern: String) = "(^| )($pattern)( |$)"
     }
 }

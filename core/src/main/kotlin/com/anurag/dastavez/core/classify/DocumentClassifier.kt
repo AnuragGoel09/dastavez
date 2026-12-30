@@ -21,6 +21,8 @@ data class Classification(
     val vehicleNumber: String? = null,
     val isIdentity: Boolean = false,
     val source: Source,
+    /** The vehicle was recognized by its name alone, without a number. */
+    val byVehicleName: Boolean = false,
 ) {
     enum class Source { RULES, MODEL, AI }
 }

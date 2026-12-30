@@ -4,7 +4,14 @@ Called Dastavez until 0.4.5. The code, package and key keep that name, so update
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.4.7)
+## What it does (0.5.0)
+
+- First steps for a new user: name, vehicles, find papers. A welcome-back screen behind the fingerprint prompt
+- Vehicles tab: every bike and car with its details, expiry dates and papers. Add, edit or remove them there
+- Vehicle cards side by side on Home, opening on the one used last. Every category shows how many papers it holds
+- A vehicle's name, such as "Classic 350", links papers without a number. Such a paper is saved alone only when your
+  own name is on it too, and the on-phone model can veto the match
+- Undo after deleting or "Not mine", a calendar for expiry dates, and Settings in six short pages
 
 - Crash protection: a file or model that closes the app is left alone next time, and repeated crashes pause automatic
   scans. Settings > Problem report shows why the app closed, and a rescue screen

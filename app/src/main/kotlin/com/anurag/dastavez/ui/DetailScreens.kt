@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -37,8 +38,10 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,7 +84,7 @@ import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.FileTypes
 import java.io.IOException
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
 /** Nothing is saved, and no category is created, until the user confirms here. */
@@ -111,7 +115,7 @@ private fun ReviewForm(viewModel: MainViewModel, draft: DocumentDraft, suggestio
             category = suggestion?.category ?: viewModel.wantedCategory.orEmpty(),
             type = suggestion?.type ?: viewModel.wantedType.orEmpty(),
             expiry = suggestion?.expiry,
-            vehicleNumber = suggestion?.vehicleNumber,
+            vehicleNumber = suggestion?.vehicleNumber ?: viewModel.wantedVehicle,
             viewModel = viewModel,
             onSave = viewModel::saveDraft,
         ) {
@@ -190,9 +194,7 @@ private fun DetailsForm(
     val isVehicle = typeText in RuleBasedClassifier.vehicleTypes
     var titleText by remember(formKey) { mutableStateOf(title) }
     var categoryText by remember(formKey) { mutableStateOf(category) }
-    var expiryText by remember(formKey) { mutableStateOf(expiry?.toString().orEmpty()) }
-    val expiryDate = try { LocalDate.parse(expiryText) } catch (_: DateTimeParseException) { null }
-    val expiryValid = expiryText.isBlank() || expiryDate != null
+    var expiryDate by remember(formKey) { mutableStateOf(expiry) }
     // Keep the existing spelling, so "bike" does not become a second category.
     val known = categories.firstOrNull { it.equals(categoryText.trim(), ignoreCase = true) }
 
@@ -214,7 +216,7 @@ private fun DetailsForm(
                     FilterChip(
                         selected = number == vehicle.number,
                         onClick = { number = vehicle.number; categoryText = vehicle.kind },
-                        label = { Text("${vehicle.kind} ${plateText(vehicle.number)}") },
+                        label = { Text("${vehicle.label} ${plateText(vehicle.number)}") },
                     )
                 }
             }
@@ -233,35 +235,59 @@ private fun DetailsForm(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(categories) { name -> FilterChip(known == name, { categoryText = name }, { Text(name) }) }
         }
-        OutlinedTextField(
-            value = expiryText,
-            onValueChange = { expiryText = it.trim() },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Expiry date (optional)") },
-            placeholder = { Text("YYYY-MM-DD") },
-            supportingText = { Text(if (expiryValid) "You get a reminder 30, 7 and 1 days before." else "Use the form 2027-05-31.") },
-            isError = !expiryValid,
-            singleLine = true,
-        )
+        ExpiryField(expiryDate) { expiryDate = it }
         Button(
             onClick = { onSave(titleText.trim(), known ?: categoryText.trim(), typeText, expiryDate, if (isVehicle) number else null) },
-            enabled = titleText.isNotBlank() && categoryText.isNotBlank() && expiryValid,
+            enabled = titleText.isNotBlank() && categoryText.isNotBlank(),
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Save") }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpiryField(date: LocalDate?, onChange: (LocalDate?) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    SoftCard(Modifier.fillMaxWidth(), onClick = { choosing = true }) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconTile(Icons.Outlined.CalendarMonth, MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(date?.format(DateTimeFormatter.ofPattern("d MMMM yyyy")) ?: "Add an expiry date", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (date == null) "Optional" else "Reminders come 30, 7 and 1 days before",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (date != null) IconButton(onClick = { onChange(null) }) { Icon(Icons.Outlined.Close, "Remove the date") }
+        }
+    }
+    if (choosing) {
+        // The calendar counts in milliseconds from the start of 1970, in UTC.
+        val state = rememberDatePickerState(initialSelectedDateMillis = (date ?: LocalDate.now()).toEpochDay() * DAY)
+        DatePickerDialog(
+            onDismissRequest = { choosing = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { onChange(LocalDate.ofEpochDay(Math.floorDiv(it, DAY))) }
+                    choosing = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } },
+        ) { DatePicker(state) }
+    }
+}
+
+private const val DAY = 86_400_000L
+
 @Composable
 fun ViewerScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Screen.Viewer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var confirmDelete by remember { mutableStateOf(false) }
-
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(document.title, onBack = { viewModel.screen = screen.from }) {
             IconButton(onClick = { scope.launch { shareDocuments(context, viewModel, listOf(document)) } }) { Icon(Icons.Outlined.Share, "Share") }
             IconButton(onClick = { viewModel.screen = Screen.Edit(document.id, screen.from) }) { Icon(Icons.Outlined.Edit, "Edit details") }
-            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete") }
+            IconButton(onClick = { viewModel.delete(document, screen.from) }) { Icon(Icons.Outlined.Delete, "Delete") }
         }
         Row(
             Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -279,15 +305,6 @@ fun ViewerScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Scr
         DocumentPages(viewModel, viewModel.source(document), Modifier.fillMaxSize()) {
             if (stack != null) CopiesPanel(viewModel, document, stack, screen)
         }
-    }
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete \"${document.title}\"?") },
-            text = { Text("The copy in Tuck is removed for good. The original file is not touched.") },
-            confirmButton = { TextButton(onClick = { viewModel.delete(document, screen.from) }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
-        )
     }
 }
 

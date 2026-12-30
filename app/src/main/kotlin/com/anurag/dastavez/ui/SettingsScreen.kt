@@ -14,15 +14,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -39,16 +47,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anurag.dastavez.core.ai.AiConfig
-import com.anurag.dastavez.core.classify.OwnerProfile
-import com.anurag.dastavez.core.classify.Vehicle
-import com.anurag.dastavez.core.classify.VehicleKind
 import com.anurag.dastavez.core.meaning.AutoSaveLevel
 import com.anurag.dastavez.data.AiSettings
 import com.anurag.dastavez.data.ThemeChoice
@@ -60,70 +68,120 @@ fun SettingsScreen(viewModel: MainViewModel) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Settings")
         Column(
-            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SettingsGroup.entries.forEach { group ->
+                SoftCard(Modifier.fillMaxWidth(), onClick = { viewModel.screen = Screen.SettingsPage(group) }) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        IconTile(iconOf(group), MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f)) {
+                            Text(titleOf(group), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                summaryOf(group, viewModel), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.outline)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun titleOf(group: SettingsGroup) = when (group) {
+    SettingsGroup.YOU -> "You"
+    SettingsGroup.SECURITY -> "Security"
+    SettingsGroup.NOTIFICATIONS -> "Notifications"
+    SettingsGroup.BACKUP -> "Backup"
+    SettingsGroup.APPEARANCE -> "Appearance"
+    SettingsGroup.ADVANCED -> "Advanced"
+}
+
+private fun iconOf(group: SettingsGroup) = when (group) {
+    SettingsGroup.YOU -> Icons.Outlined.Person
+    SettingsGroup.SECURITY -> Icons.Outlined.Lock
+    SettingsGroup.NOTIFICATIONS -> Icons.Outlined.Notifications
+    SettingsGroup.BACKUP -> Icons.Outlined.Backup
+    SettingsGroup.APPEARANCE -> Icons.Outlined.DarkMode
+    SettingsGroup.ADVANCED -> Icons.Outlined.Tune
+}
+
+private fun summaryOf(group: SettingsGroup, viewModel: MainViewModel): String = when (group) {
+    SettingsGroup.YOU -> viewModel.profile.name.ifBlank { "Add your name" }
+    SettingsGroup.SECURITY -> "App lock and privacy"
+    SettingsGroup.NOTIFICATIONS -> if (viewModel.notificationsOn) "On" else "Off"
+    SettingsGroup.BACKUP -> if (viewModel.lastBackup == 0L) "No backup yet" else "Last backup ${DateUtils.getRelativeTimeSpanString(viewModel.lastBackup)}"
+    SettingsGroup.APPEARANCE -> "Light, dark or like the phone"
+    SettingsGroup.ADVANCED -> "Recognition, AI and problem report"
+}
+
+@Composable
+fun SettingsPageScreen(viewModel: MainViewModel, group: SettingsGroup) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(titleOf(group), onBack = { viewModel.screen = Screen.Settings })
+        Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp, 4.dp, 20.dp, 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            ProfilePanel(viewModel)
-            AppearancePanel(viewModel)
-            RecognitionPanel(viewModel)
-            NotificationPanel(viewModel)
-            BackupPanel(viewModel)
-            AiPanel(viewModel)
-            Panel {
-                Text("Ignored files", style = MaterialTheme.typography.titleMedium)
-                Text("Bring back files you ignored in Phone scan.")
-                OutlinedButton(onClick = viewModel::showIgnoredAgain) { Text("Check them again") }
+            when (group) {
+                SettingsGroup.YOU -> NamePanel(viewModel)
+                SettingsGroup.SECURITY -> SecurityPanels(viewModel)
+                SettingsGroup.NOTIFICATIONS -> NotificationPanel(viewModel)
+                SettingsGroup.BACKUP -> BackupPanel(viewModel)
+                SettingsGroup.APPEARANCE -> AppearancePanel(viewModel)
+                SettingsGroup.ADVANCED -> {
+                    RecognitionPanel(viewModel)
+                    AiPanel(viewModel)
+                    Panel {
+                        Text("Hidden files", style = MaterialTheme.typography.titleMedium)
+                        Text("Bring back the files you marked as not yours or not needed.")
+                        OutlinedButton(onClick = viewModel::showIgnoredAgain) { Text("Check them again") }
+                    }
+                    ProblemPanel(viewModel)
+                }
             }
-            ProblemPanel(viewModel)
         }
     }
 }
 
 @Composable
-private fun ProfilePanel(viewModel: MainViewModel) {
-    var name by remember { mutableStateOf(viewModel.profile.name) }
-    var vehicles by remember { mutableStateOf(viewModel.profile.vehicles) }
-    var kind by remember { mutableStateOf(VehicleKind.BIKE) }
-    var number by remember { mutableStateOf("") }
-    val typed = Vehicle.of(kind, number)
-    // A number that was typed but not added yet is still saved.
-    val all = if (typed == null || vehicles.any { it.number == typed.number }) vehicles else vehicles + typed
+private fun NamePanel(viewModel: MainViewModel) {
+    var name by rememberSaveable { mutableStateOf(viewModel.profile.name) }
     Panel {
-        Text("You and your vehicles", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "Used to recognize your own papers. These details stay on this phone.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         OutlinedTextField(
-            name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Your full name") }, singleLine = true,
-            supportingText = { Text("First and last name, as printed on your documents") },
+            name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Your full name") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+            supportingText = { Text("First and last name, as printed on your papers. It stays on this phone.") },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, autoCorrectEnabled = false),
         )
-        vehicles.forEach { vehicle ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${vehicle.kind}  ${plateText(vehicle.number)}", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                TextButton(onClick = { vehicles = vehicles - vehicle }) { Text("Remove") }
+        Button(onClick = { viewModel.saveName(name) }, enabled = name.isNotBlank() && name.trim() != viewModel.profile.name) { Text("Save") }
+    }
+    Panel {
+        Text("Your bike and car", style = MaterialTheme.typography.titleMedium)
+        Text("They have their own tab, with their papers.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(onClick = { viewModel.screen = Screen.Vehicles }) { Text("Open Vehicles") }
+    }
+}
+
+@Composable
+private fun SecurityPanels(viewModel: MainViewModel) {
+    Panel {
+        Text("App lock", style = MaterialTheme.typography.titleMedium)
+        Text("Tuck opens with your fingerprint, face or phone PIN.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Lock after leaving the app for", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(15 to "15 seconds", 60 to "1 minute", 300 to "5 minutes").forEach { (seconds, label) ->
+                FilterChip(viewModel.lockAfterSeconds == seconds, { viewModel.changeLockAfter(seconds) }, { Text(label) })
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(VehicleKind.BIKE, VehicleKind.CAR).forEach { option -> FilterChip(kind == option, { kind = option }, { Text(option) }) }
-        }
-        OutlinedTextField(
-            number, { number = it }, Modifier.fillMaxWidth(), label = { Text("$kind number") }, singleLine = true,
-            placeholder = { Text("XX 00 AB 0000") },
-            isError = number.isNotBlank() && typed == null,
-            supportingText = { if (number.isNotBlank() && typed == null) Text("Enter the full number from the plate.") },
+    }
+    Panel {
+        Text("Where your papers are", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "In this app’s private storage on this phone. Other apps cannot open them, screenshots are blocked, and nothing is uploaded unless you turn on AI or share it.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = {
-                    vehicles = all
-                    number = ""
-                    viewModel.saveProfile(OwnerProfile(name.trim(), all))
-                },
-                enabled = number.isBlank() || typed != null,
-            ) { Text("Save") }
-            OutlinedButton(onClick = { vehicles = all; number = "" }, enabled = typed != null) { Text("Add another") }
-        }
     }
 }
 
@@ -249,9 +307,8 @@ private fun RecognitionPanel(viewModel: MainViewModel) {
 @Composable
 private fun BackupPanel(viewModel: MainViewModel) {
     var target by remember { mutableStateOf<Uri?>(null) }
-    var source by remember { mutableStateOf<Uri?>(null) }
+    val restore = rememberRestore(viewModel)
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target = it }
-    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source = it }
     Panel {
         Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -264,7 +321,7 @@ private fun BackupPanel(viewModel: MainViewModel) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(onClick = { create.launch("Tuck backup.tuck") }, enabled = viewModel.documents.isNotEmpty()) { Text("Back up") }
-            OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }) { Text("Restore") }
+            OutlinedButton(onClick = restore) { Text("Restore") }
         }
     }
     target?.let { uri ->
@@ -273,12 +330,21 @@ private fun BackupPanel(viewModel: MainViewModel) {
             target = null
         }
     }
+}
+
+/** Chooses a backup file and asks for its password. [onStart] runs just before the papers come in. */
+@Composable
+fun rememberRestore(viewModel: MainViewModel, onStart: () -> Unit = {}): () -> Unit {
+    var source by remember { mutableStateOf<Uri?>(null) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source = it }
     source?.let { uri ->
         PasswordDialog("Enter the backup password", "Documents that are already here are kept as they are.", isNew = false, { source = null }) {
-            viewModel.restore(uri, it)
             source = null
+            onStart()
+            viewModel.restore(uri, it)
         }
     }
+    return { open.launch(arrayOf("*/*")) }
 }
 
 @Composable

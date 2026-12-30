@@ -7,9 +7,42 @@ import com.anurag.dastavez.core.meaning.AutoSaveLevel
 
 enum class ThemeChoice { SYSTEM, LIGHT, DARK }
 
+/** The first steps of a new user. DONE for everyone else. */
+enum class SetupStep { WELCOME, NAME, VEHICLES, FIND, DONE }
+
 /** Simple on/off choices and dates. Secrets are kept in [AiSettings]. */
 class AppSettings(context: Context) {
     private val preferences = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+
+    var setupStep: SetupStep
+        get() = SetupStep.entries.firstOrNull { it.name == preferences.getString("setupStep", null) } ?: SetupStep.DONE
+        set(value) = preferences.edit().putString("setupStep", value.name).apply()
+
+    init {
+        // Decided once, before the database is made. A phone that has one already belongs to an existing user.
+        if (!preferences.contains("setupStep")) {
+            setupStep = if (context.getDatabasePath(DATABASE).exists() || profile.isSet) SetupStep.DONE else SetupStep.WELCOME
+        }
+    }
+
+    /** The vehicle shown first on Home. */
+    var lastVehicle: String
+        get() = preferences.getString("lastVehicle", "").orEmpty()
+        set(value) = preferences.edit().putString("lastVehicle", value).apply()
+
+    /** The user said there is no vehicle, so Home stops offering to add one. */
+    var noVehicle: Boolean
+        get() = preferences.getBoolean("noVehicle", false)
+        set(value) = preferences.edit().putBoolean("noVehicle", value).apply()
+
+    /** Notifications are offered once, after the first scan. */
+    var notificationsOffered: Boolean
+        get() = preferences.getBoolean("notificationsOffered", false)
+        set(value) = preferences.edit().putBoolean("notificationsOffered", value).apply()
+
+    var lockAfterSeconds: Int
+        get() = preferences.getInt("lockAfter", 60)
+        set(value) = preferences.edit().putInt("lockAfter", value).apply()
 
     var theme: ThemeChoice
         get() = ThemeChoice.entries.firstOrNull { it.name == preferences.getString("theme", null) } ?: ThemeChoice.SYSTEM
@@ -36,14 +69,11 @@ class AppSettings(context: Context) {
     var profile: OwnerProfile
         get() = OwnerProfile(
             preferences.getString("name", "").orEmpty(),
-            preferences.getString("vehicles", "").orEmpty().lines().mapNotNull { line ->
-                val parts = line.split("|")
-                if (parts.size == 2) Vehicle(parts[0], parts[1]) else null
-            },
+            preferences.getString("vehicles", "").orEmpty().lines().mapNotNull(Vehicle::fromLine),
         )
         set(value) = preferences.edit()
             .putString("name", value.name)
-            .putString("vehicles", value.vehicles.joinToString("\n") { "${it.kind}|${it.number}" })
+            .putString("vehicles", value.vehicles.joinToString("\n") { it.toLine() })
             .apply()
 
     /** Documents saved automatically that the user has not looked at yet. */
@@ -68,4 +98,8 @@ class AppSettings(context: Context) {
     fun remindedDays(documentId: Long, expiry: Long): Int = preferences.getInt("reminded.$documentId.$expiry", Int.MAX_VALUE)
     fun setReminded(documentId: Long, expiry: Long, days: Int) =
         preferences.edit().putInt("reminded.$documentId.$expiry", days).apply()
+
+    companion object {
+        const val DATABASE = "dastavez.db"
+    }
 }

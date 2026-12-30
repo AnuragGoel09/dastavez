@@ -40,6 +40,7 @@ import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.DocumentRepository
 import com.anurag.dastavez.data.FileTypes
 import com.anurag.dastavez.data.FoundFileEntity
+import com.anurag.dastavez.data.SetupStep
 import com.anurag.dastavez.data.ThemeChoice
 import com.anurag.dastavez.data.name
 import com.anurag.dastavez.scan.Notifications
@@ -50,6 +51,8 @@ import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,13 +65,23 @@ sealed interface Screen {
     data object Found : Screen
     data object Settings : Screen
     data class Category(val name: String) : Screen
-    data class VehicleCheck(val number: String) : Screen
+    data object Vehicles : Screen
+    data class VehicleDetails(val number: String) : Screen
+    /** Adds a vehicle when [number] is null. */
+    data class VehicleEdit(val number: String?, val from: Screen) : Screen
+    data class VehicleCheck(val number: String, val from: Screen = Home) : Screen
+    data class SettingsPage(val group: SettingsGroup) : Screen
     data class PackDetails(val id: String) : Screen
     data object AutoSaved : Screen
     data class Preview(val path: String) : Screen
     data class Viewer(val id: Long, val from: Screen) : Screen
     data class Edit(val id: Long, val from: Screen) : Screen
 }
+
+enum class SettingsGroup { YOU, SECURITY, NOTIFICATIONS, BACKUP, APPEARANCE, ADVANCED }
+
+/** A short message at the bottom of the screen. With [undo] it offers to take the last step back. */
+class Notice(val text: String, val undo: (() -> Unit)? = null)
 
 class MainViewModel(private val app: AppContainer) : ViewModel() {
     var screen by mutableStateOf<Screen>(Screen.Home)
@@ -79,7 +92,14 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     var query by mutableStateOf(""); private set
     var draft by mutableStateOf<DocumentDraft?>(null); private set
     var busy by mutableStateOf<String?>(null); private set
-    var message by mutableStateOf<String?>(null); private set
+    var notice by mutableStateOf<Notice?>(null); private set
+    private var message: String?
+        get() = notice?.text
+        set(value) = post(value?.let { Notice(it) })
+    var setupStep by mutableStateOf(app.settings.setupStep); private set
+    var noVehicle by mutableStateOf(app.settings.noVehicle); private set
+    var lockAfterSeconds by mutableStateOf(app.settings.lockAfterSeconds); private set
+    private var notificationsOffered by mutableStateOf(app.settings.notificationsOffered)
     var storageGranted by mutableStateOf(StorageAccess.granted(app.context)); private set
     var notificationsOn by mutableStateOf(Notifications.allowed(app.context)); private set
     var watching by mutableStateOf(app.settings.watchFiles); private set
@@ -89,6 +109,10 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     private var aiMatches by mutableStateOf<List<Long>?>(null)
 
     private val pending = ArrayDeque<Uri>()
+
+    /** Deleted papers leave the screen at once, but their files only go when Undo is no longer offered. */
+    private val hidden = MutableStateFlow(emptySet<Long>())
+    private var deleting: DocumentEntity? = null
 
     val categories: List<String> get() = DocumentRepository.categories(documents)
     val recognized: List<FoundFileEntity> get() = waiting.filter { it.status == FoundFileEntity.SUGGESTED }
@@ -111,6 +135,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     /** Set when the user adds a document for an empty place in a pack. */
     private var wanted: Slot? = null
+    var wantedVehicle: String? = null; private set
     val wantedType: String? get() = wanted?.types?.first()
     val wantedCategory: String? get() = wanted?.category
 
@@ -123,7 +148,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            app.repository.documents.collect {
+            app.repository.documents.combine(hidden) { all, gone -> all.filter { it.id !in gone } }.collect {
                 documents = it
                 autoSavedIds = app.settings.autoSaved
                 stacks = try {
@@ -144,7 +169,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 selected = selected.filter { it in paths }.toSet()
             }
         }
-        if (app.guard.crashed) message = "Tuck closed unexpectedly last time. See Settings, Problem report."
+        if (app.guard.crashed) message = "Tuck closed unexpectedly last time. See Settings, Advanced."
         viewModelScope.launch { app.scanner.progress.collect { scanProgress = it } }
         viewModelScope.launch { app.modelStore.state.collect { modelState = it } }
         viewModelScope.launch {
@@ -162,7 +187,61 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     suspend fun problemReport(): String = withContext(Dispatchers.IO) { app.guard.report() }
 
     fun showMessage(text: String) { message = text }
-    fun messageShown() { message = null }
+
+    /** Every new message ends the chance to undo the step before it. */
+    private fun post(next: Notice?) {
+        finishDeleting()
+        notice = next
+    }
+
+    fun noticeShown(shown: Notice) {
+        if (notice === shown) post(null)
+    }
+
+    fun undo(shown: Notice) {
+        if (notice !== shown) return
+        notice = null
+        shown.undo?.invoke()
+    }
+
+    // First steps
+
+    /** Before the first paper there is nothing to protect, so a new user is not asked for a fingerprint yet. */
+    val needsLock: Boolean get() = setupStep == SetupStep.DONE || documents.isNotEmpty()
+
+    fun goToStep(step: SetupStep) {
+        setupStep = step
+        app.settings.setupStep = step
+    }
+
+    fun setName(name: String) = applyProfile(profile.copy(name = name.trim()))
+
+    fun finishSetup(scan: Boolean) {
+        goToStep(SetupStep.DONE)
+        screen = if (scan) Screen.Found else Screen.Home
+        if (documents.isNotEmpty()) matchPapers(null) // From a restored backup.
+        if (scan) startScan()
+    }
+
+    fun hasNoVehicle() {
+        noVehicle = true
+        app.settings.noVehicle = true
+    }
+
+    fun changeLockAfter(seconds: Int) {
+        lockAfterSeconds = seconds
+        app.settings.lockAfterSeconds = seconds
+    }
+
+    /** Asked after the first scan, when the reason is easy to see. */
+    val offerNotifications: Boolean
+        get() = !notificationsOn && !notificationsOffered && lastScan > 0 && scanProgress == null
+
+    fun notificationsAnswered() {
+        notificationsOffered = true
+        app.settings.notificationsOffered = true
+        notificationsOn = Notifications.allowed(app.context)
+    }
 
     // Search
 
@@ -184,10 +263,14 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     // Adding documents, reviewed one at a time
 
-    fun wantFor(slot: Slot?) { wanted = slot }
+    fun wantFor(slot: Slot?, vehicle: String? = null) {
+        wanted = slot
+        wantedVehicle = vehicle
+    }
 
     fun import(uris: List<Uri>) {
-        if (uris.isEmpty()) wanted = null
+        finishDeleting() // The same file may be added again.
+        if (uris.isEmpty()) wantFor(null)
         pending.addAll(uris)
         next()
     }
@@ -218,7 +301,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         work("Saving…") {
             app.repository.save(current, title, category, type, expiry, vehicleNumber)
             draft = null
-            wanted = null
+            wantFor(null)
             message = "Saved to $category."
         }
     }
@@ -227,7 +310,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         val current = draft ?: return
         if (busy != null) return
         draft = null
-        wanted = null
+        wantFor(null)
         work("Closing…") { app.repository.discard(current) }
     }
 
@@ -271,7 +354,15 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     fun ignore(paths: List<String>) {
-        viewModelScope.launch { app.repository.ignore(paths) }
+        val before = waiting.filter { it.path in paths }
+        viewModelScope.launch {
+            app.repository.ignore(paths)
+            post(
+                Notice(if (before.size == 1) "Removed from the list." else "${before.size} files removed from the list.") {
+                    viewModelScope.launch { app.repository.putBack(before) }
+                },
+            )
+        }
     }
 
     fun showIgnoredAgain() {
@@ -284,21 +375,51 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     // The user, and saving without asking
 
-    fun saveProfile(changed: OwnerProfile) {
+    private fun applyProfile(changed: OwnerProfile) {
         profile = changed
         app.settings.profile = changed
-        matchPapers("Details saved.")
     }
 
-    private fun matchPapers(nothingFound: String) {
-        work("Matching your papers…") {
-            answerQuestions(waiting)
-            app.repository.linkVehicles()
-            val saved = app.repository.autoSave()
-            autoSavedIds = app.settings.autoSaved
-            releaseModel()
-            message = if (saved.isEmpty()) nothingFound else "Saved ${saved.size} papers that are clearly yours."
+    fun saveName(name: String) {
+        setName(name)
+        matchPapers("Name saved.")
+    }
+
+    fun vehicle(number: String?): Vehicle? = profile.vehicles.firstOrNull { it.number == number }
+    fun papersOf(vehicle: Vehicle): List<DocumentEntity> = papers.filter { it.vehicleNumber == vehicle.number }
+
+    /** Returns false when another vehicle already has this number. */
+    fun saveVehicle(vehicle: Vehicle, replacing: Vehicle? = null): Boolean {
+        applyProfile(profile.with(vehicle, replacing?.number) ?: return false)
+        app.settings.lastVehicle = vehicle.number
+        if (setupStep == SetupStep.DONE) work("Matching your papers…") {
+            if (replacing != null) app.repository.changeVehicle(replacing, vehicle)
+            match("${vehicle.label} saved.")
         }
+        return true
+    }
+
+    fun removeVehicle(vehicle: Vehicle) {
+        val before = profile
+        applyProfile(profile.without(vehicle.number))
+        viewModelScope.launch { answerQuestions(waiting) }
+        if (setupStep == SetupStep.DONE) post(Notice("${vehicle.label} removed. Its papers are kept.") { applyProfile(before); viewModelScope.launch { answerQuestions(waiting) } })
+    }
+
+    val lastVehicle: String get() = app.settings.lastVehicle
+    fun rememberVehicle(number: String) { app.settings.lastVehicle = number }
+
+    private fun matchPapers(nothingFound: String?) = work("Matching your papers…") { match(nothingFound) }
+
+    private suspend fun match(nothingFound: String?) {
+        app.repository.matchWaitingToVehicles()
+        app.repository.linkVehicles()
+        val saved = app.repository.autoSave()
+        autoSavedIds = app.settings.autoSaved
+        answerQuestions(waiting)
+        releaseModel()
+        val text = if (saved.isEmpty()) nothingFound else "Saved ${saved.size} papers that are clearly yours."
+        if (text != null) message = text
     }
 
     fun changeAutoSave(on: Boolean) {
@@ -353,17 +474,18 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     /** Tells the user why papers are still waiting. */
     fun autoSaveStatus(): String = when {
         !autoSave -> "Automatic saving is off."
-        !profile.isSet -> "Nothing is saved for you yet. Add your name and vehicle number in Settings first."
+        !profile.isSet -> "Nothing is saved for you yet. Add your name in Settings and your vehicle in Vehicles first."
         else -> {
             val unclear = recognized.count { it.alternative.isNotBlank() }
             val reasons = recognized.filter { it.alternative.isBlank() }.groupingBy { question(it) }.eachCount()
             val notes = listOfNotNull(
                 if (OwnerMatcher.needsFullName(profile.name)) "Add your first and last name in Settings. One name is not enough." else null,
-                if (profile.vehicles.isEmpty()) "Add your bike or car number in Settings to save vehicle papers." else null,
+                if (profile.vehicles.isEmpty() && !noVehicle) "Add your bike or car in Vehicles to save its papers." else null,
                 if (unclear > 0) "$unclear could be one of two things." else null,
                 reasons[Ownership.MINE]?.let { "$it are yours, but the match is not certain enough." },
                 reasons[Ownership.NAME_NOT_FOUND]?.let { "Your name was not found on $it." },
                 reasons[Ownership.OTHER_VEHICLE]?.let { "$it have a different vehicle number." },
+                reasons[Ownership.ONLY_VEHICLE_NAME]?.let { "$it name your bike or car, but not you." },
                 reasons[Ownership.NO_VEHICLE_NUMBER]?.let { "No vehicle number was readable on $it." },
             )
             if (notes.isEmpty()) "Automatic saving is working." else notes.joinToString(" ")
@@ -469,6 +591,21 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     fun delete(document: DocumentEntity, returnTo: Screen) {
         screen = returnTo
+        finishDeleting()
+        hidden.value += document.id
+        post(
+            Notice("${document.title} deleted.") {
+                deleting = null
+                hidden.value -= document.id
+            },
+        )
+        deleting = document
+    }
+
+    /** Also called when the app leaves the screen, so a deleted paper does not stay behind. */
+    fun finishDeleting() {
+        val document = deleting ?: return
+        deleting = null
         viewModelScope.launch { app.repository.delete(document) }
     }
 

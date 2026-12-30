@@ -54,7 +54,7 @@ class AppContainer(val context: Context, val guard: CrashGuard) {
     val localSearch = LocalSearch()
     val aiSearch = AiSearch(aiSettings::activeProvider)
 
-    val database: DastavezDatabase = Room.databaseBuilder(context, DastavezDatabase::class.java, "dastavez.db")
+    val database: DastavezDatabase = Room.databaseBuilder(context, DastavezDatabase::class.java, AppSettings.DATABASE)
         .addMigrations(DastavezDatabase.MIGRATION_1_2, DastavezDatabase.MIGRATION_2_3)
         .build()
 

@@ -131,4 +131,64 @@ class PacksAndOwnershipTest {
         val old = FileStamp("/a/my_RC.pdf", 1, 1); val new = FileStamp("/a/menu.pdf", 1, 9)
         assertEquals(listOf(old, new), ScanRules.diff(emptyList(), listOf(new, old)).toRead)
     }
+
+    @Test
+    fun vehiclesSavedByOlderVersionsStillLoad() {
+        assertEquals(Vehicle("Bike", "XX00AB0000"), Vehicle.fromLine("Bike|XX00AB0000"))
+        val named = Vehicle("Car", "XX00CD0000", "Family car")
+        assertEquals(named, Vehicle.fromLine(named.toLine()))
+        assertEquals(null, Vehicle.fromLine(""))
+    }
+
+    @Test
+    fun aVehicleIsEditedInPlaceAndNeverListedTwice() {
+        val bike = Vehicle("Bike", "XX00AB0000")
+        val car = Vehicle("Car", "XX00CD0000")
+        val profile = OwnerProfile("", listOf(bike, car))
+        val fixed = bike.copy(number = "XX00AB0001", name = "My bike")
+        assertEquals(listOf(fixed, car), profile.with(fixed, replacing = bike.number)?.vehicles)
+        assertEquals(null, profile.with(bike.copy(number = car.number), replacing = bike.number))
+        assertEquals(null, profile.with(car))
+        assertEquals(listOf(car), profile.without(bike.number).vehicles)
+        assertEquals("Bike", bike.label)
+    }
+
+    private val classic = bike.copy(name = "Royal Enfield Classic 350")
+    private fun named(text: String, own: Map<String, Vehicle> = listOf(classic, car).associateBy { it.number }) = runBlocking {
+        RuleBasedClassifier().classify(ClassificationInput(text, "f.pdf", Categories.defaults, ownVehicles = own))
+    }
+    private fun namedOwner(text: String) = OwnerMatcher.check(named(text)!!, text, OwnerProfile("Test Person", listOf(classic, car)))
+
+    @Test
+    fun theBikesNameLinksAnInvoiceWithoutANumber() {
+        val invoice = "Tax Invoice\nCLASSIC-350 Halcyon\nChassis No, Engine No"
+        assertEquals(bike.number, named(invoice)!!.vehicleNumber)
+        // Many people own this model, so it is only saved alone when the user's name is on it too.
+        assertEquals(Ownership.ONLY_VEHICLE_NAME, namedOwner(invoice))
+        assertEquals(Ownership.MINE, namedOwner("$invoice\nSold to: Test Person"))
+        assertEquals("Invoice", named("Tax Invoice\nCrash guard for Classic 350\nTotal 900")!!.type)
+    }
+
+    @Test
+    fun aNumberAlwaysWinsOverTheName() {
+        assertEquals("XX00EF0003", named("Tax Invoice Classic 350 Engine No, XX00EF0003")!!.vehicleNumber)
+        val vin = "ABCDE12345FGH6789"
+        val own = mapOf(classic.number to classic, vin to classic)
+        assertEquals(null, named("Tax Invoice Classic 350 chassis ABCDE12345FGH0000", own)!!.vehicleNumber)
+        assertEquals(false, named("Tax Invoice chassis $vin Classic 350", own)!!.byVehicleName)
+    }
+
+    @Test
+    fun weakVehicleNamesDoNotMatchByAccident() {
+        fun has(text: String, name: String) = VehicleNames.appearsIn(text, name)
+        assertEquals(false, has("City: Delhi", "City"))
+        assertEquals(false, has("City: Delhi, Honda dealer", "My car"))
+        assertEquals(false, has("Tyre size R15", "Yamaha R15"))
+        assertEquals(true, has("Yamaha R15 V4", "Yamaha R15"))
+        assertEquals(false, has("Bank SWIFT code", "Swift"))
+        assertEquals(true, has("Maruti Suzuki Swift VXI", "Swift"))
+        assertEquals(false, has("Classic 3500", "Classic 350"))
+        assertEquals(false, has("Royal Enfield Bullet 350", "Royal Enfield Classic 350"))
+        assertEquals(null, VehicleNames.find("Classic 350", "", mapOf("1" to Vehicle("Bike", "1", "Classic 350"), "2" to Vehicle("Bike", "2", "Classic 350"))))
+    }
 }

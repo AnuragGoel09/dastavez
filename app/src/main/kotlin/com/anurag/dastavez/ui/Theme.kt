@@ -25,7 +25,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -114,12 +114,14 @@ fun DastavezTheme(choice: ThemeChoice, content: @Composable () -> Unit) {
         ThemeChoice.DARK -> true
     }
     val view = LocalView.current
-    LaunchedEffect(view, isDark) {
+    // Not a LaunchedEffect: that would run after the dark screens inside set their own icons.
+    DisposableEffect(view, isDark) {
         // The clock and battery icons must stay readable on the app's own background.
         (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }?.run {
             isAppearanceLightStatusBars = !isDark
             isAppearanceLightNavigationBars = !isDark
         }
+        onDispose { }
     }
     CompositionLocalProvider(LocalDark provides isDark) { ThemeColors(isDark, content) }
 }

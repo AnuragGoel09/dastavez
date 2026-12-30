@@ -3,7 +3,6 @@ package com.anurag.dastavez.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,9 +12,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.TwoWheeler
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -23,8 +22,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,25 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.anurag.dastavez.data.SetupStep
 
 @Composable
 fun DastavezRoot(viewModel: MainViewModel, unlocked: Boolean, onUnlock: () -> Unit) {
     DastavezTheme(viewModel.theme) {
         Surface(Modifier.fillMaxSize()) {
-            if (unlocked) Content(viewModel) else LockedScreen(onUnlock)
+            if (unlocked) Content(viewModel) else LockScreen(viewModel.profile.name.substringBefore(' '), onUnlock)
         }
-    }
-}
-
-@Composable
-private fun LockedScreen(onUnlock: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-    ) {
-        AppLogo(88.dp)
-        Text("Tuck is locked", style = MaterialTheme.typography.titleLarge)
-        Button(onClick = onUnlock) { Text("Unlock") }
     }
 }
 
@@ -60,36 +50,50 @@ private fun parentOf(screen: Screen): Screen = when (screen) {
     is Screen.Viewer -> screen.from
     is Screen.Edit -> Screen.Viewer(screen.id, screen.from)
     Screen.AutoSaved, is Screen.Preview -> Screen.Found
+    is Screen.VehicleDetails -> Screen.Vehicles
+    is Screen.VehicleEdit -> screen.from
+    is Screen.VehicleCheck -> screen.from
+    is Screen.SettingsPage -> Screen.Settings
     else -> Screen.Home
 }
 
 @Composable
 private fun Content(viewModel: MainViewModel) {
     val snackbar = remember { SnackbarHostState() }
-    val message = viewModel.message
-    LaunchedEffect(message) {
-        if (message != null) {
-            snackbar.showSnackbar(message)
-            viewModel.messageShown()
+    val notice = viewModel.notice
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            val canUndo = notice.undo != null
+            val result = snackbar.showSnackbar(
+                notice.text, if (canUndo) "Undo" else null, duration = if (canUndo) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) viewModel.undo(notice) else viewModel.noticeShown(notice)
         }
     }
     val draft = viewModel.draft
     val screen = viewModel.screen
-    val isTab = screen == Screen.Home || screen == Screen.Found || screen == Screen.Settings
-    BackHandler(enabled = draft == null && screen != Screen.Home) { viewModel.screen = parentOf(screen) }
+    val isTab = screen == Screen.Home || screen == Screen.Vehicles || screen == Screen.Found || screen == Screen.Settings
+    val settingUp = viewModel.setupStep != SetupStep.DONE // The first steps have their own Back.
+    BackHandler(enabled = draft == null && !settingUp && screen != Screen.Home) { viewModel.screen = parentOf(screen) }
     BackHandler(enabled = draft == null && screen == Screen.Home && viewModel.query.isNotEmpty()) { viewModel.search("") }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0), // Each part below handles its own edges.
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { if (draft == null && isTab) Tabs(viewModel, screen) },
+        bottomBar = { if (draft == null && !settingUp && isTab) Tabs(viewModel, screen) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             if (draft != null) {
                 ReviewScreen(viewModel, draft)
+            } else if (settingUp) {
+                SetupFlow(viewModel)
             } else {
                 when (screen) {
                     Screen.Home -> HomeScreen(viewModel)
+                    Screen.Vehicles -> VehiclesScreen(viewModel)
+                    is Screen.VehicleDetails -> VehicleDetailsScreen(viewModel, screen)
+                    is Screen.VehicleEdit -> VehicleEditScreen(viewModel, screen)
+                    is Screen.SettingsPage -> SettingsPageScreen(viewModel, screen.group)
                     Screen.Found -> FoundScreen(viewModel)
                     Screen.Settings -> SettingsScreen(viewModel)
                     Screen.AutoSaved -> AutoSavedScreen(viewModel)
@@ -121,6 +125,10 @@ private fun Tabs(viewModel: MainViewModel, screen: Screen) {
         NavigationBarItem(
             selected = screen == Screen.Home, onClick = { viewModel.screen = Screen.Home },
             icon = { Icon(Icons.Outlined.Home, null) }, label = { Text("Home") },
+        )
+        NavigationBarItem(
+            selected = screen == Screen.Vehicles, onClick = { viewModel.screen = Screen.Vehicles },
+            icon = { Icon(Icons.Outlined.TwoWheeler, null) }, label = { Text("Vehicles") },
         )
         val count = viewModel.recognized.size + viewModel.autoSaved.size
         NavigationBarItem(

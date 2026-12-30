@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
@@ -63,10 +64,11 @@ fun FoundScreen(viewModel: MainViewModel) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
             item { if (viewModel.storageGranted) ScanPanel(viewModel) else AccessPanel(viewModel) }
             if (viewModel.autoSaved.isNotEmpty()) item { AutoSavedPanel(viewModel) }
+            if (viewModel.offerNotifications) item { NotificationOffer(viewModel) }
             if (groups.isNotEmpty()) item {
                 Text(
                     if (viewModel.profile.isSet) "These still need your answer."
-                    else "Add your name and vehicle number in Settings, and clear matches will be saved for you.",
+                    else "Add your name in Settings, and clear matches will be saved for you.",
                     Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -101,10 +103,59 @@ fun FoundScreen(viewModel: MainViewModel) {
     }
 }
 
+/** Opens Android's own page for access to all files. The app notices the answer when it is back on screen. */
 @Composable
-private fun AccessPanel(viewModel: MainViewModel) {
+fun rememberFileAccess(viewModel: MainViewModel): () -> Unit {
     val context = LocalContext.current
     val oldPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.refreshAccess() }
+    return {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")),
+                )
+            } catch (_: ActivityNotFoundException) {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            oldPermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+}
+
+/** Asked once, after a scan, when it is clear what the notifications would be about. */
+@Composable
+fun NotificationOffer(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.notificationsAnswered() }
+    Panel(Modifier.padding(top = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconTile(Icons.Outlined.Notifications, MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text("Get told in time?", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Before insurance or PUC runs out, and when a new paper arrives.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(shape = MaterialTheme.shapes.small, onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    viewModel.notificationsAnswered()
+                }
+            }) { Text("Yes, tell me") }
+            TextButton(onClick = viewModel::notificationsAnswered) { Text("Not now") }
+        }
+    }
+}
+
+@Composable
+private fun AccessPanel(viewModel: MainViewModel) {
+    val allow = rememberFileAccess(viewModel)
     Panel {
         Text("Find the documents already on your phone", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -115,19 +166,7 @@ private fun AccessPanel(viewModel: MainViewModel) {
             "Your files are only read, never moved or deleted, and a scan sends nothing to AI.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(onClick = {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")),
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                }
-            } else {
-                oldPermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
-        }) { Text("Allow file access") }
+        Button(onClick = allow) { Text("Allow file access") }
     }
 }
 
@@ -165,7 +204,7 @@ private fun ScanPanel(viewModel: MainViewModel) {
             if (viewModel.scansPaused) {
                 Text("Automatic scans are paused because the app closed several times. Tap below to try again.", color = MaterialTheme.colorScheme.error)
             }
-            Button(onClick = { allowNotifications(); viewModel.startScan() }) {
+            Button(onClick = viewModel::startScan) {
                 Text(if (viewModel.lastScan == 0L) "Scan my phone" else "Scan again")
             }
         }
@@ -232,12 +271,13 @@ private fun QuestionCard(viewModel: MainViewModel, file: FoundFileEntity, questi
     }
 }
 
-private fun isVehicleQuestion(question: Ownership?) = question == Ownership.OTHER_VEHICLE || question == Ownership.NO_VEHICLE_NUMBER
+private fun isVehicleQuestion(question: Ownership?) = question == Ownership.OTHER_VEHICLE || question == Ownership.NO_VEHICLE_NUMBER || question == Ownership.ONLY_VEHICLE_NAME
 
 private fun questionText(file: FoundFileEntity, question: Ownership?): String = when {
     file.status == FoundFileEntity.UNSURE -> "The app does not know what this is."
     file.alternative.isNotBlank() -> "Is this ${file.type} or ${file.alternative}?"
     question == Ownership.OTHER_VEHICLE -> "Its vehicle number (${file.vehicleNumber?.let(::plateText)}) is not one of yours."
+    question == Ownership.ONLY_VEHICLE_NAME -> "It names your ${file.category.lowercase()}, but has no number and not your name. Is it yours?"
     question == Ownership.NO_VEHICLE_NUMBER -> "No vehicle number was found on it. Which one is it for?"
     question == Ownership.MINE -> "It is yours, but the app is not certain what it is."
     else -> "Your name was not found on it."
@@ -257,11 +297,10 @@ private fun DecisionButtons(viewModel: MainViewModel, file: FoundFileEntity, que
                     Text(type)
                 }
             }
-            isVehicleQuestion(question) && vehicles.isNotEmpty() -> vehicles.forEach { vehicle ->
-                val twins = vehicles.count { it.kind == vehicle.kind } > 1
+            isVehicleQuestion(question) && vehicles.isNotEmpty() -> vehicles.sortedByDescending { it.number == file.vehicleNumber }.forEach { vehicle ->
                 Button({ viewModel.saveFor(file, vehicle) }, shape = shape) {
                     Icon(categoryStyle(vehicle.kind).icon, null, Modifier.padding(end = 8.dp).size(19.dp))
-                    Text(if (twins) "${vehicle.kind} ${vehicle.number.takeLast(4)}" else vehicle.kind)
+                    Text(shortName(vehicle, vehicles))
                 }
             }
             else -> Button({ viewModel.saveFor(file, null) }, shape = shape) { Text(if (question == Ownership.MINE) "Save" else "It's mine") }

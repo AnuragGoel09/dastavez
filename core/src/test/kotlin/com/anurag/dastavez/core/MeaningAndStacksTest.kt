@@ -1,5 +1,10 @@
 package com.anurag.dastavez.core
 
+import com.anurag.dastavez.core.meaning.MeaningClassifier
+import com.anurag.dastavez.core.meaning.TextEmbedder
+import com.anurag.dastavez.core.meaning.MeaningLabels
+import com.anurag.dastavez.core.meaning.MeaningLabel
+import com.anurag.dastavez.core.classify.Vehicle
 import com.anurag.dastavez.core.classify.*
 import com.anurag.dastavez.core.meaning.*
 import com.anurag.dastavez.core.stacks.*
@@ -121,5 +126,27 @@ class MeaningAndStacksTest {
         val a = doc(1, "Class 10 Marksheet", marks, main = true); val b = doc(2, "Class 10 Marksheet", marks, pdf = true)
         assertEquals(1L, Stacks.build(listOf(a, b)).single().main)
         assertEquals(2, Stacks.build(listOf(a, b.copy(standsAlone = true))).size)
+    }
+
+    @Test fun theModelCanStopAMatchByBikeNameButNeverForceOne() {
+        val bike = Vehicle("Bike", "XX00AB0001", "Classic 350")
+        val text = "Invoice for Classic 350 with enough other words around it so that the model has something to read here."
+        val described = MeaningLabels.all
+        // One direction per label, so each paper points exactly at the label that it is about.
+        fun result(about: MeaningLabel) = runBlocking {
+            val embedder = TextEmbedder { asked ->
+                val at = described.indexOfFirst { asked.endsWith(it.description) }.let { if (it < 0) described.indexOf(about) else it }
+                FloatArray(described.size) { if (it == at) 1f else 0f }
+            }
+            Judge(RuleBasedClassifier(), MeaningClassifier(embedder))
+                .judge(ClassificationInput(text, "f.pdf", Categories.defaults, ownVehicles = mapOf(bike.number to bike)))
+        }
+        val sale = result(described.first { it.type == "Invoice" })
+        assertEquals(Confidence.STRONG, sale.confidence)
+        assertEquals(bike.number, sale.classification?.vehicleNumber)
+        val phone = result(described.first { it.type == "Warranty" })
+        assertEquals("Warranty", phone.alternative?.type)
+        assertEquals(Confidence.WEAK, phone.confidence)
+        assertEquals(null, result(described.first { it.type.isBlank() }).classification)
     }
 }

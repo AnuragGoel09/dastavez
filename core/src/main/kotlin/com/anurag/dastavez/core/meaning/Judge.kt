@@ -39,6 +39,7 @@ class Judge(private val rules: RuleBasedClassifier, private val meaning: Meaning
             return Judgement(describe(best.label, input), if (lead >= CLEAR) Confidence.STRONG else Confidence.GOOD)
         }
 
+        if (byRule.byVehicleName) vehicleObjection(byRule, best, scores, input)?.let { return it }
         val ruleType = base(byRule.type)
         if (best.label.type == ruleType) return Judgement(byRule, Confidence.STRONG)
         val ruleScore = scores.firstOrNull { it.label.type == ruleType }?.score
@@ -46,6 +47,17 @@ class Judge(private val rules: RuleBasedClassifier, private val meaning: Meaning
         // A small difference is noise. A clear one means that the rule may have been fooled by a few words.
         if (best.score - ruleScore < CLEAR) return Judgement(byRule, Confidence.GOOD)
         return Judgement(byRule, Confidence.WEAK, describe(best.label, input))
+    }
+
+    /**
+     * A bike's name alone is a weak clue: a brochure or a chat can mention it too. So the model gets a veto here.
+     * It can stop such a paper from being saved alone, but it never adds confidence. Null when it does not object.
+     */
+    private fun vehicleObjection(byRule: Classification, best: MeaningScore, scores: List<MeaningScore>, input: ClassificationInput): Judgement? {
+        if (best.label.type in RuleBasedClassifier.vehicleTypes) return null
+        val vehicle = scores.filter { it.label.type in RuleBasedClassifier.vehicleTypes }.maxOfOrNull { it.score } ?: return null
+        if (best.score - vehicle < CLEAR) return Judgement(byRule, Confidence.WEAK) // Doubtful, so the user is asked.
+        return if (best.label.type.isBlank()) Judgement(null, Confidence.WEAK) else Judgement(byRule, Confidence.WEAK, describe(best.label, input))
     }
 
     private fun base(type: String) =

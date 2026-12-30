@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -26,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -172,13 +172,15 @@ fun DocumentRow(viewModel: MainViewModel, document: DocumentEntity, from: Screen
 }
 
 @Composable
-fun EmptyMessage(title: String, text: String) {
+fun EmptyMessage(title: String, text: String, icon: ImageVector? = null, action: String? = null, onAction: () -> Unit = {}) {
     Column(
         Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (icon != null) Box(Modifier.padding(top = 28.dp, bottom = 10.dp)) { IconTile(icon, MaterialTheme.colorScheme.primary, 76.dp) }
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (action != null) Button(onAction, Modifier.padding(top = 12.dp), shape = MaterialTheme.shapes.medium) { Text(action) }
     }
 }
 

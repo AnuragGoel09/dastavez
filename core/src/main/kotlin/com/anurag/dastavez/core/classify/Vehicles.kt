@@ -64,3 +64,46 @@ object VehicleIds {
             .map { match -> match.value.filter { it.isLetterOrDigit() } }.distinct().toList()
     }
 }
+
+/** Finds a bike or car by its name, for papers without a number, such as an invoice made before registration. */
+object VehicleNames {
+    private val makers = setOf(
+        "royal", "enfield", "honda", "hero", "bajaj", "tvs", "yamaha", "suzuki", "ktm", "jawa", "kawasaki", "ather", "ola", "vespa", "triumph",
+        "maruti", "hyundai", "tata", "mahindra", "toyota", "kia", "skoda", "volkswagen", "renault", "nissan", "ford", "mg", "jeep",
+    )
+    private val plain = setOf(
+        "my", "the", "our", "a", "bike", "car", "scooter", "scooty", "motorcycle", "vehicle", "new", "old", "first", "second", "family", "daily", "office",
+        "black", "white", "red", "blue", "grey", "gray", "silver", "green",
+    )
+    private val bankCode = Regex("swift[ /-]*(bic|code)|bic[ /-]*swift")
+
+    fun appearsIn(text: String, name: String): Boolean {
+        val words = Regex("[a-z]+|\\d+").findAll(name.lowercase()).map { it.value }.filter { it !in plain }.toList()
+        val (maker, model) = words.partition { it in makers }
+        if (model.isEmpty()) return false // "Honda" alone says too little.
+        val paper = text.lowercase().replace(bankCode, " ")
+        // In this order and next to each other: "Classic 350", "CLASSIC-350" and "Classic350", but not "350 for a classic".
+        val together = model.joinToString("[^a-z0-9]{0,3}") { Regex.escape(it) }
+        if (!Regex("(?<![a-z0-9])$together(?![a-z0-9])").containsMatchIn(paper)) return false
+        val makerSeen = maker.isNotEmpty() && maker.all { Regex("(?<![a-z])$it(?![a-z])").containsMatchIn(paper) }
+        return when {
+            model.sumOf { it.length } < 5 -> makerSeen // "City" or "R15" can mean other things.
+            model.size == 1 -> makerSeen || maker.isEmpty()
+            else -> true
+        }
+    }
+
+    /**
+     * Null when the paper has a registration number, a chassis number that is not this vehicle's, or fits two vehicles.
+     * [own] holds registration and known chassis numbers.
+     */
+    fun find(text: String, fileName: String, own: Map<String, Vehicle>): Vehicle? {
+        if (VehicleIds.registration(text) != null) return null
+        val vehicle = own.values.distinct().filter { appearsIn("$text\n$fileName", it.name) }.let { if (it.size == 1) it.first() else return null }
+        val chassisKnown = own.any { (id, owner) -> id.length == CHASSIS && owner == vehicle }
+        val chassisOnPaper = VehicleIds.all(text).any { it.length == CHASSIS }
+        return if (chassisKnown && chassisOnPaper) null else vehicle
+    }
+
+    private const val CHASSIS = 17
+}

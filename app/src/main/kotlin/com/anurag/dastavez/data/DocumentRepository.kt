@@ -14,6 +14,7 @@ import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.classify.Vehicle
 import com.anurag.dastavez.core.classify.VehicleIds
+import com.anurag.dastavez.core.classify.VehicleNames
 import com.anurag.dastavez.core.meaning.Confidence
 import com.anurag.dastavez.core.meaning.Judge
 import com.anurag.dastavez.core.meaning.Judgement
@@ -89,7 +90,11 @@ class DocumentRepository(
     /** Whose paper a listed file is. */
     suspend fun ownership(listed: FoundFileEntity): Ownership? {
         val file = complete(listed)
-        return file.suggestion()?.let { OwnerMatcher.check(it, file.text, settings.profile) }
+        val match = file.suggestion() ?: return null
+        val vehicle = settings.profile.vehicles.firstOrNull { it.number == match.vehicleNumber }
+        // The row does not say how the vehicle was recognized, so that is worked out again.
+        val byName = vehicle != null && !VehicleIds.appearsIn(file.text, vehicle.number) && VehicleNames.appearsIn("${file.text}\n${file.name}", vehicle.name)
+        return OwnerMatcher.check(match.copy(byVehicleName = byName), file.text, settings.profile)
     }
 
     suspend fun prepare(file: FoundFileEntity): DocumentDraft = withContext(Dispatchers.IO) {
@@ -217,8 +222,48 @@ class DocumentRepository(
         val own = ownVehicles(dao.getAll())
         dao.getAll().filter { it.type in RuleBasedClassifier.vehicleTypes }.forEach { document ->
             if (settings.profile.vehicles.any { it.number == document.vehicleNumber }) return@forEach
-            val vehicle = own.entries.firstOrNull { VehicleIds.appearsIn(document.text, it.key) }?.value ?: return@forEach
+            val vehicle = own.entries.firstOrNull { VehicleIds.appearsIn(document.text, it.key) }?.value
+                ?: (if (document.vehicleNumber == null) VehicleNames.find(document.text, document.title, own) else null)
+                ?: return@forEach
             dao.update(document.copy(vehicleNumber = vehicle.number, category = vehicle.kind))
+        }
+    }
+
+    /**
+     * A new or renamed vehicle can explain files that are already waiting. The rules look at all of them.
+     * The slower model only checks the few that match by name.
+     */
+    suspend fun matchWaitingToVehicles() {
+        val base = input("", "")
+        for (path in found.pathsWithStatus(FoundFileEntity.UNSURE) + found.pathsWithStatus(FoundFileEntity.SUGGESTED)) {
+            val item = found.find(path) ?: continue
+            val input = base.copy(text = item.text, fileName = item.name)
+            val sorted = when {
+                item.status == FoundFileEntity.UNSURE ->
+                    if (rules.classify(input)?.byVehicleName == true) item.sorted(judge.judge(input)) else null
+                item.type in RuleBasedClassifier.vehicleTypes -> judgementOf(item, input).classification?.let { now ->
+                    // A doubt about what it is stays, also when its vehicle is now known.
+                    val byName = now.byVehicleName && item.vehicleNumber != now.vehicleNumber
+                    val checked = if (byName) judge.judge(input) else null
+                    if (checked?.classification != null && item.alternative.isBlank()) item.sorted(checked)
+                    else item.copy(title = now.title, category = now.category, vehicleNumber = now.vehicleNumber)
+                }
+                else -> null
+            }
+            if (sorted != null && sorted != item) found.put(sorted)
+        }
+    }
+
+    /** The user corrected a vehicle. Its papers move along, or they would no longer match the plate. */
+    suspend fun changeVehicle(old: Vehicle, new: Vehicle) {
+        dao.getAll().filter { it.vehicleNumber == old.number }.forEach { document ->
+            dao.update(
+                document.copy(
+                    vehicleNumber = new.number,
+                    category = if (document.category == old.kind) new.kind else document.category,
+                    title = if (document.title.startsWith("${old.kind} ")) new.kind + document.title.removePrefix(old.kind) else document.title,
+                ),
+            )
         }
     }
 
@@ -239,6 +284,11 @@ class DocumentRepository(
 
     suspend fun ignore(paths: List<String>) =
         paths.chunked(500).forEach { found.setStatus(it, FoundFileEntity.IGNORED) }
+
+    /** Takes back an answer such as "Not mine". */
+    suspend fun putBack(files: List<FoundFileEntity>) = files.groupBy { it.status }.forEach { (status, same) ->
+        same.map { it.path }.chunked(500).forEach { found.setStatus(it, status) }
+    }
 
     suspend fun forgetIgnored() = found.forgetIgnored()
 

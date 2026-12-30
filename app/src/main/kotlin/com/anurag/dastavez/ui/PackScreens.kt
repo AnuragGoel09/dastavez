@@ -65,38 +65,37 @@ fun VehicleCheckScreen(viewModel: MainViewModel, screen: Screen.VehicleCheck) {
     val vehicles = viewModel.profile.vehicles
     val vehicle = vehicles.firstOrNull { it.number == screen.number }
     if (vehicle == null) {
-        EmptyMessage("This vehicle was removed", "Add it again in Settings.")
+        MissingVehicle(viewModel)
         return
     }
     // A fresh pager per vehicle, so one vehicle's paper never lingers under another's plate.
-    key(vehicle.number) { VehicleCheck(viewModel, vehicle, vehicles) }
+    key(vehicle.number) { VehicleCheck(viewModel, vehicle, vehicles, screen.from) }
 }
 
 @Composable
-private fun VehicleCheck(viewModel: MainViewModel, vehicle: Vehicle, vehicles: List<Vehicle>) {
+private fun VehicleCheck(viewModel: MainViewModel, vehicle: Vehicle, vehicles: List<Vehicle>, from: Screen) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     LightStatusBarIcons()
     val slots = viewModel.fill(Packs.forVehicle(vehicle))
     val pager = rememberPagerState { slots.size }
     Column(
-        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Navy, Color(0xFF243B80)))).statusBarsPadding().navigationBarsPadding().padding(bottom = 12.dp),
+        Modifier.fillMaxSize().background(Brush.linearGradient(vehicleColors(vehicle.kind))).statusBarsPadding().navigationBarsPadding().padding(bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", glass, Color.White) { viewModel.screen = Screen.Home }
+            RoundButton(Icons.AutoMirrored.Outlined.ArrowBack, "Back", glass, Color.White) { viewModel.screen = from }
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 vehicles.forEach { other ->
                     val selected = other.number == vehicle.number
-                    val twins = vehicles.count { it.kind == other.kind } > 1
                     val color = if (selected) Ink else Color.White
                     Row(
                         Modifier.clip(MaterialTheme.shapes.small).background(if (selected) Color.White else glass)
-                            .clickable { viewModel.screen = Screen.VehicleCheck(other.number) }.padding(16.dp, 11.dp),
+                            .clickable { viewModel.rememberVehicle(other.number); viewModel.screen = Screen.VehicleCheck(other.number, from) }.padding(16.dp, 11.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(categoryStyle(other.kind).icon, null, Modifier.size(20.dp), tint = color)
-                        Text(if (twins) other.number.takeLast(4) else other.kind, color = color, style = MaterialTheme.typography.labelLarge)
+                        Text(shortName(other, vehicles), color = color, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -110,7 +109,7 @@ private fun VehicleCheck(viewModel: MainViewModel, vehicle: Vehicle, vehicles: L
             }
         }
         HorizontalPager(pager, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 10.dp) { index ->
-            slots.getOrNull(index)?.let { VehiclePaper(viewModel, it) }
+            slots.getOrNull(index)?.let { VehiclePaper(viewModel, it, vehicle) }
         }
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Police may ask for the official copy.", color = Color(0xFFC9D3F0), style = MaterialTheme.typography.bodyMedium)
@@ -152,7 +151,7 @@ private fun SlotTab(slot: FilledSlot, selected: Boolean, modifier: Modifier, onC
 
 /** This screen is dark in both themes, so the clock and battery icons must be light. */
 @Composable
-private fun LightStatusBarIcons() {
+fun LightStatusBarIcons() {
     val view = LocalView.current
     val usual = !LocalDark.current
     DisposableEffect(view, usual) {
@@ -163,7 +162,7 @@ private fun LightStatusBarIcons() {
 }
 
 @Composable
-private fun VehiclePaper(viewModel: MainViewModel, filled: FilledSlot) {
+private fun VehiclePaper(viewModel: MainViewModel, filled: FilledSlot, vehicle: Vehicle) {
     val add = rememberAddDocument(viewModel)
     val document = viewModel.document(filled.document?.id)
     Card(Modifier.fillMaxSize(), shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -174,7 +173,7 @@ private fun VehiclePaper(viewModel: MainViewModel, filled: FilledSlot) {
             ) {
                 Text("No ${filled.slot.name} for this vehicle yet", style = MaterialTheme.typography.titleMedium)
                 Text("A paper appears here only when its number matches the plate above.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(onClick = { viewModel.wantFor(filled.slot); add() }) { Text("Add ${filled.slot.name}") }
+                Button(onClick = { viewModel.wantFor(filled.slot, vehicle.number); add() }) { Text("Add ${filled.slot.name}") }
             }
         } else {
             Row(
@@ -233,7 +232,7 @@ fun PackScreen(viewModel: MainViewModel, screen: Screen.PackDetails) {
 }
 
 @Composable
-private fun MissingRow(filled: FilledSlot, onAdd: () -> Unit) {
+fun MissingRow(filled: FilledSlot, onAdd: () -> Unit) {
     Card(
         Modifier.fillMaxWidth().padding(vertical = 4.dp), shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),

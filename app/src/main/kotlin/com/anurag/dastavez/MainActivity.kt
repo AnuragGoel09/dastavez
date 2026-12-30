@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
+import com.anurag.dastavez.data.SetupStep
 import com.anurag.dastavez.diagnostics.RescueActivity
 import com.anurag.dastavez.ui.DastavezRoot
 import com.anurag.dastavez.ui.MainViewModel
@@ -43,7 +44,8 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
         setContent { DastavezRoot(viewModel, unlocked, onUnlock = ::unlock) }
-        unlock()
+        // A new user meets the welcome screen first. There are no papers to protect yet.
+        if (viewModel.setupStep == SetupStep.WELCOME) unlocked = true else unlock()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -55,6 +57,7 @@ class MainActivity : FragmentActivity() {
         super.onStop()
         window.decorView.removeCallbacks(staysOpen)
         stoppedAt = SystemClock.elapsedRealtime()
+        if (!guard.needsRescue) viewModel.finishDeleting()
     }
 
     override fun onResume() {
@@ -66,7 +69,7 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         // A short pause, such as choosing a file, does not lock the app.
-        if (unlocked && SystemClock.elapsedRealtime() - stoppedAt > LOCK_AFTER_MS) {
+        if (unlocked && viewModel.needsLock && SystemClock.elapsedRealtime() - stoppedAt > viewModel.lockAfterSeconds * 1000L) {
             unlocked = false
             unlock()
         }
@@ -121,6 +124,5 @@ class MainActivity : FragmentActivity() {
         const val OPEN_FOUND = "open_found"
         const val OPEN_FILE = "open_file"
         const val OPEN_DOCUMENT = "open_document"
-        private const val LOCK_AFTER_MS = 60_000L
     }
 }
