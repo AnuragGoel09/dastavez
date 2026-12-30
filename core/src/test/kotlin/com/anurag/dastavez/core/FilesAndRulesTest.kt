@@ -117,4 +117,24 @@ class FilesAndRulesTest {
         fails("something else".toByteArray())
         assertFalse(String(good, Charsets.ISO_8859_1).contains("manifest"))
     }
+
+    private val proofs = "Carry one in original: Voter Identity Card / Passport / PAN Card / Driving License / Aadhaar issued by Government of India"
+
+    @Test fun trainTicketIsNotADrivingLicence() {
+        check("Electronic Reservation Slip (ERS)\nPNR 0000000000 Train No 00000\nPassenger Details, Coach, Berth\n$proofs", "Travel", "Ticket")
+        check("e-Ticket\nPassenger: Test Person\nValid ID: Driving Licence", "Travel", "Ticket")
+        check("Boarding Pass\nSeat 1A\nPassport checked", "Travel", "Ticket")
+    }
+
+    @Test fun formsThatListIdProofsAreNotIdCards() {
+        assertEquals(null, classify("Hotel booking confirmation. $proofs"))
+        assertEquals(null, classify("Please bring your driving licence to the venue"))
+        check("Admit Card\nExam centre\n$proofs", "Education", "Admit Card")
+    }
+
+    @Test fun realLicencesAreStillRecognized() {
+        check("DRIVING LICENCE\nDL No XX00 00000000000\nName Test Person", "Identity", "Driving Licence")
+        check("Indian Union Driving Licence XX00 00000000000", "Identity", "Driving Licence")
+        check("Driving License Validity (NT) 01-01-2040", "Identity", "Driving Licence")
+    }
 }

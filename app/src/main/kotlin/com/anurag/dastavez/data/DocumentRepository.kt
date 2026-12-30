@@ -149,6 +149,7 @@ class DocumentRepository(
      */
     suspend fun autoSave(): List<DocumentEntity> {
         recheckWaiting()
+        recheckSavedIdCards()
         if (!settings.autoSave || !settings.profile.isSet) return emptyList()
         return found.pathsWithStatus(FoundFileEntity.SUGGESTED).mapNotNull { path -> found.find(path)?.let { autoSave(it) } }
     }
@@ -194,6 +195,21 @@ class DocumentRepository(
             found.put(item.sorted(judge(item.text, item.name)))
         }
         settings.sortedWith = "${RuleBasedClassifier.VERSION}-${model.isUsable}" // The model may have failed meanwhile.
+    }
+
+    /**
+     * Older rules took tickets and forms for ID cards. Once per rule version, those are filed where they belong.
+     * A paper that the user renamed is left alone, and so is one that the rules no longer know.
+     */
+    private suspend fun recheckSavedIdCards() {
+        if (settings.savedCheckedWith == RuleBasedClassifier.VERSION) return
+        for (document in dao.getAll()) {
+            if (document.type !in RuleBasedClassifier.idCards || document.title != document.type) continue
+            val now = rules.classify(input(document.text, document.title)) ?: continue
+            if (now.type == document.type) continue
+            dao.update(document.copy(title = now.title, category = now.category, type = now.type, expiryEpochDay = now.expiry?.toEpochDay()))
+        }
+        settings.savedCheckedWith = RuleBasedClassifier.VERSION
     }
 
     /** The user settled a disagreement about what a file is. Whose it is may still be open. */

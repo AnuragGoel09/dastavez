@@ -86,6 +86,11 @@ class AppSettings(context: Context) {
         get() = preferences.getString("sortedWith", "").orEmpty()
         set(value) = preferences.edit().putString("sortedWith", value).apply()
 
+    /** The rules that last looked over the saved ID cards. */
+    var savedCheckedWith: Int
+        get() = preferences.getInt("savedCheckedWith", 0)
+        set(value) = preferences.edit().putInt("savedCheckedWith", value).apply()
+
     var lastScan: Long
         get() = preferences.getLong("lastScan", 0)
         set(value) = preferences.edit().putLong("lastScan", value).apply()

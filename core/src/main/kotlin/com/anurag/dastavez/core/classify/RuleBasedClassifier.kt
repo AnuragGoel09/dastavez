@@ -36,6 +36,8 @@ class RuleBasedClassifier : DocumentClassifier {
 
     // Order matters: specific documents come before general ones.
     private val textRules = listOf(
+        // Tickets print every accepted ID proof, so they come before the ID cards. A statement that lists a ticket has no seat.
+        Rule("Ticket", Categories.TRAVEL, "\\bpnr\\b|boarding pass|e-?ticket|electronic reservation slip", "passenger|berth|coach|boarding|\\bseat\\b"),
         // Forms and receipts list other papers as accepted proof, so they are checked before those papers.
         Rule("Passport Receipt", Categories.IDENTITY, "passport", "passport seva|application (ref|receipt)|appointment|\\barn\\b|acknowledge?ment|receipt", "application|appointment|receipt", isIdentity = true),
         Rule("PUC", null, "pollution under control"),
@@ -56,7 +58,13 @@ class RuleBasedClassifier : DocumentClassifier {
         Rule("Degree Certificate", Categories.EDUCATION, "university|institute|college", "degree of|bachelor of|master of", "conferred|awarded|hereby|certif"),
         Rule("Question Paper", Categories.EDUCATION, "question paper|time allowed|(attempt|answer) (any|all)", "marks|section|questions"),
         Rule("Admit Card", Categories.EDUCATION, "admit card|hall ticket"),
-        Rule("Driving Licence", Categories.IDENTITY, "driving licen[cs]e", isIdentity = true),
+        Rule(
+            "Driving Licence", Categories.IDENTITY, "driving licen[cs]e",
+            // The words alone are on many forms. A real licence also has a number, vehicle classes or its issuer.
+            "\\b[A-Z]{2}[ -]?\\d{2}[ /-]?\\d{11}\\b|\\b(dl|licen[cs]e) ?(no|number)\\b|\\bcov\\b|class(es)? of vehicle|\\blmv\\b|\\bmcwo?g\\b|" +
+                "authori[sz]ed to drive|licen[cs]ing authority|union of india|valid(ity)? ?\\(?(nt|tr)\\b",
+            isIdentity = true,
+        ),
         Rule("Passport", Categories.IDENTITY, "republic of india", "passport", isIdentity = true),
         Rule("Voter ID", Categories.IDENTITY, "election commission", isIdentity = true),
         Rule("PAN Card", Categories.IDENTITY, "permanent account number", "income tax department", isIdentity = true),
@@ -90,12 +98,16 @@ class RuleBasedClassifier : DocumentClassifier {
 
     override suspend fun classify(input: ClassificationInput): Classification? {
         val name = readableName(input)
-        val rule = textRules.firstOrNull { it.matches(input.text) }
+        val listsProofs = listsAcceptedProofs(input.text)
+        val rule = textRules.firstOrNull { !(listsProofs && it.type in idCards) && it.matches(input.text) }
             ?: accessoryInvoice(input, name)
             ?: nameRules.firstOrNull { it.matches(name) }
             ?: return null
         return describe(rule.type, input, Classification.Source.RULES)
     }
+
+    /** An ID card names itself. A paper that names three or more kinds is a form or ticket that says which ones it accepts. */
+    private fun listsAcceptedProofs(text: String): Boolean = proofs.count { it.containsMatchIn(text) } >= 3
 
     /** A bill for a crash guard names the bike, but has no engine or chassis number. */
     private fun accessoryInvoice(input: ClassificationInput, name: String): Rule? =
@@ -137,7 +149,12 @@ class RuleBasedClassifier : DocumentClassifier {
 
     companion object {
         /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
-        const val VERSION = 5
+        const val VERSION = 6
+
+        /** Cards that other papers often mention as accepted proof. */
+        val idCards = setOf("Driving Licence", "Passport", "Voter ID", "PAN Card", "Aadhaar")
+        private val proofs = listOf("aadha+r", "\\bpan\\b|permanent account number", "passport", "voter|election commission", "driving licen[cs]e")
+            .map { Regex(it, RegexOption.IGNORE_CASE) }
 
         val vehicleTypes = setOf("PUC", "Insurance", "Service Bill", "Invoice", "RC")
         private val withExpiry = setOf("PUC", "Insurance", "RC", "Driving Licence", "Passport", "Health Insurance", "Rent Agreement")
