@@ -77,6 +77,29 @@ class PacksAndOwnershipTest {
         PackDocument(id, type, category, number, expiry, id)
     private fun fill(vehicle: Vehicle, vararg documents: PackDocument) = Packs.fill(Packs.forVehicle(vehicle), documents.toList(), today = 100)
 
+    private fun type(text: String) = runBlocking {
+        RuleBasedClassifier().classify(ClassificationInput(text, "f.pdf", Categories.defaults))?.let { it.category to it.type }
+    }
+
+    @Test fun passportReceiptIsNotBikeInsurance() {
+        val receipt = """
+            Passport Seva - Application Receipt
+            Application Reference Number (ARN) 00-0000000000   Appointment Date 01/01/2027
+            Accepted proof: Aadhaar, driving licence, policy bond issued by public life insurance corporations,
+            birth certificate with registration number, income tax department PAN card
+        """.trimIndent()
+        assertEquals("Identity" to "Passport Receipt", type(receipt))
+    }
+
+    @Test fun onlyRealVehicleInsuranceCounts() {
+        assertNull(type("Accepted: insurance policy bond, registration number of birth certificate"))
+        assertEquals("Bike" to "Insurance", type("Two Wheeler Insurance Policy\nPolicy No 1\nChassis No X"))
+        assertEquals("Bike" to "Insurance", type("Certificate cum policy schedule insured\nEngine Number 1\nOwn damage"))
+        assertEquals("Health" to "Health Insurance", type("Health Insurance Policy"))
+        assertEquals("Finance" to "Life Insurance", type("Life Insurance\nPolicy No 1\nSum Assured 1"))
+        assertEquals("Identity" to "Passport", type("REPUBLIC OF INDIA PASSPORT Date of Expiry 01/01/2030"))
+    }
+
     @Test fun bikeAndCarPacksNeverMix() {
         val all = arrayOf(
             doc(1, "RC", bike.number), doc(2, "RC", car.number, category = "Bike"), doc(3, "Driving Licence"),

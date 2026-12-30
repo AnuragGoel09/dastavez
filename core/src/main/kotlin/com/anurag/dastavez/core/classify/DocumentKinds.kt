@@ -27,9 +27,9 @@ object DocumentKinds {
 
     /** Offered when the user corrects a document by hand. */
     val choices = listOf(
-        LICENCE, RC, INSURANCE, PUC, "Invoice", "Service Bill", AADHAAR, PAN, PASSPORT, VOTER,
+        LICENCE, RC, INSURANCE, PUC, "Invoice", "Service Bill", AADHAAR, PAN, PASSPORT, "Passport Receipt", VOTER,
         CLASS_10, CLASS_12, MARKSHEET, DEGREE, "Admit Card", "Question Paper", RESUME, OFFER, EXPERIENCE, "Payslip",
-        RENT_AGREEMENT, "Rent Receipt", "Bank Statement", "Form 16", "Income Tax Return", "Health Insurance", "Medical Record",
+        RENT_AGREEMENT, "Rent Receipt", "Bank Statement", "Form 16", "Income Tax Return", "Health Insurance", "Life Insurance", "Medical Record",
     )
 
     private val class12 = Regex("senior (school|secondary)|higher secondary|intermediate|class[ :-]*(xii\\b|12)|\\b(12th|xiith|hsc)\\b", RegexOption.IGNORE_CASE)

@@ -36,8 +36,11 @@ class RuleBasedClassifier : DocumentClassifier {
 
     // Order matters: specific documents come before general ones.
     private val textRules = listOf(
+        // Forms and receipts list other papers as accepted proof, so they are checked before those papers.
+        Rule("Passport Receipt", Categories.IDENTITY, "passport", "passport seva|application (ref|receipt)|appointment|\\barn\\b|acknowledge?ment|receipt", "application|appointment|receipt", isIdentity = true),
         Rule("PUC", null, "pollution under control"),
-        Rule("Insurance", null, "insur", "policy (no|number|schedule|period)|certificate of insurance|insured|policy", "chassis|engine no|registration (no|number|mark)|two[ -]?wheeler|private car|motor insurance"),
+        // "Registration number" alone is not enough here: many papers that are not about vehicles have one.
+        Rule("Insurance", null, "insur", "policy", "chassis|engine (no|number)|motor insurance|vehicle insurance|two[ -]?wheeler|private car|own damage|third party (liability|premium)"),
         Rule("Service Bill", null, "job ?card|service (invoice|bill|history)|labou?r charges", "vehicle|chassis|odometer|\\bkms?\\b"),
         Rule("Invoice", null, "invoice|bill of sale|cash memo|quotation", "chassis|engine no|frame no|ex[ -]?showroom|vehicle"),
         Rule("RC", null, "registration certificate|certificate of registration", "chassis|engine|vehicle|maker", isIdentity = true),
@@ -59,6 +62,7 @@ class RuleBasedClassifier : DocumentClassifier {
         Rule("PAN Card", Categories.IDENTITY, "permanent account number", "income tax department", isIdentity = true),
         Rule("Aadhaar", Categories.IDENTITY, "aadha+r|unique identification", "unique identification|uidai|government of india|date of birth|\\bdob\\b|year of birth", isIdentity = true),
         Rule("Health Insurance", Categories.HEALTH, "health", "insur", "policy"),
+        Rule("Life Insurance", Categories.FINANCE, "life insurance", "sum assured|policy (no|number)"),
         Rule("Medical Record", Categories.HEALTH, "prescription|discharge summary|lab(oratory)? report|patient name"),
         Rule("Ticket", Categories.TRAVEL, "boarding pass|e-?ticket|\\bpnr\\b"),
         Rule("Electricity Bill", Categories.BILLS, "electricity", "bill|units consumed|consumer (no|number)"),
@@ -114,7 +118,7 @@ class RuleBasedClassifier : DocumentClassifier {
 
     companion object {
         /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
-        const val VERSION = 3
+        const val VERSION = 4
 
         val vehicleTypes = setOf("PUC", "Insurance", "Service Bill", "Invoice", "RC")
         private val withExpiry = setOf("PUC", "Insurance", "RC", "Driving Licence", "Passport", "Health Insurance", "Rent Agreement")

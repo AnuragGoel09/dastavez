@@ -118,7 +118,7 @@ class DocumentRepository(
      * Checking again each time means a new name or vehicle number also works for older results.
      */
     suspend fun autoSave(): List<DocumentEntity> {
-        recheckUnsure()
+        recheckWaiting()
         if (!settings.autoSave || !settings.profile.isSet) return emptyList()
         return found.withStatus(FoundFileEntity.SUGGESTED).mapNotNull { autoSave(it) }
     }
@@ -139,15 +139,20 @@ class DocumentRepository(
         }
     }
 
-    /** Better rules may recognize files that an older version could not. */
-    private suspend fun recheckUnsure() {
+    /** Applies better rules to files that an older version missed or put in the wrong place. */
+    private suspend fun recheckWaiting() {
         if (settings.rulesVersion == RuleBasedClassifier.VERSION) return
-        for (item in found.withStatus(FoundFileEntity.UNSURE)) {
-            val match = rules.classify(input(item.text, item.name)) ?: continue
+        val waiting = found.withStatus(FoundFileEntity.UNSURE) + found.withStatus(FoundFileEntity.SUGGESTED)
+        for (item in waiting) {
+            val match = rules.classify(input(item.text, item.name))
             found.put(
                 item.copy(
-                    status = FoundFileEntity.SUGGESTED, title = match.title, category = match.category, type = match.type,
-                    vehicleNumber = match.vehicleNumber, expiryEpochDay = match.expiry?.toEpochDay(),
+                    status = if (match == null) FoundFileEntity.UNSURE else FoundFileEntity.SUGGESTED,
+                    title = match?.title ?: item.name.substringBeforeLast('.'),
+                    category = match?.category.orEmpty(),
+                    type = match?.type.orEmpty(),
+                    vehicleNumber = match?.vehicleNumber,
+                    expiryEpochDay = match?.expiry?.toEpochDay(),
                 ),
             )
         }
