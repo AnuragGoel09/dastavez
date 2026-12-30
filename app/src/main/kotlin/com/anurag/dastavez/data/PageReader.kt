@@ -1,0 +1,63 @@
+package com.anurag.dastavez.data
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+/** Turns PDFs and images into page pictures, and reads their text on the phone. */
+class PageReader {
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    suspend fun pageCount(file: File): Int = withContext(Dispatchers.IO) {
+        if (file.extension != "pdf") 1 else openPdf(file) { it.pageCount }
+    }
+
+    suspend fun page(file: File, index: Int, width: Int = 1600): Bitmap = withContext(Dispatchers.IO) {
+        if (file.extension == "pdf") openPdf(file) { render(it, index, width) } else decodeImage(file, width)
+    }
+
+    suspend fun readText(file: File, maxPages: Int = 5): String {
+        val pages = minOf(pageCount(file), maxPages)
+        val text = StringBuilder()
+        for (index in 0 until pages) {
+            val bitmap = page(file, index)
+            text.appendLine(recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text)
+        }
+        return text.toString().trim()
+    }
+
+    private fun <T> openPdf(file: File, block: (PdfRenderer) -> T): T {
+        try {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                return PdfRenderer(descriptor).use(block)
+            }
+        } catch (e: SecurityException) {
+            throw IOException("This PDF is password protected. Remove the password and import it again.", e)
+        }
+    }
+
+    private fun render(pdf: PdfRenderer, index: Int, width: Int): Bitmap = pdf.openPage(index).use { page ->
+        val height = (width.toFloat() * page.height / page.width).toInt().coerceIn(1, width * 4)
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            it.eraseColor(Color.WHITE)
+            page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        }
+    }
+
+    // ImageDecoder also applies the photo's rotation.
+    private fun decodeImage(file: File, width: Int): Bitmap =
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetSampleSize(maxOf(1, info.size.width / width))
+        }
+}

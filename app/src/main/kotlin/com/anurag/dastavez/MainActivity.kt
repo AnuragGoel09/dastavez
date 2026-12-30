@@ -1,0 +1,95 @@
+package com.anurag.dastavez
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.fragment.app.FragmentActivity
+import com.anurag.dastavez.ui.DastavezRoot
+import com.anurag.dastavez.ui.MainViewModel
+
+class MainActivity : FragmentActivity() {
+    private val viewModel: MainViewModel by viewModels { MainViewModel.Factory }
+    private var unlocked by mutableStateOf(false)
+    private var stoppedAt = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Hides documents from screenshots and the recent apps screen.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        if (savedInstanceState == null) importShared(intent)
+        setContent { DastavezRoot(viewModel, unlocked, onUnlock = ::unlock) }
+        unlock()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        importShared(intent)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAt = SystemClock.elapsedRealtime()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // A short pause, such as choosing a file, does not lock the app.
+        if (unlocked && SystemClock.elapsedRealtime() - stoppedAt > LOCK_AFTER_MS) {
+            unlocked = false
+            unlock()
+        }
+    }
+
+    private fun unlock() {
+        val allowed = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        when (BiometricManager.from(this).canAuthenticate(allowed)) {
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED, BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
+                unlocked = true
+                viewModel.showMessage("Set a screen lock on your phone to protect your documents.")
+                return
+            }
+        }
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                unlocked = true
+            }
+        }
+        BiometricPrompt(this, ContextCompat.getMainExecutor(this), callback).authenticate(
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock Dastavez")
+                .setAllowedAuthenticators(allowed)
+                .build(),
+        )
+    }
+
+    private fun importShared(intent: Intent) {
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND ->
+                listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> emptyList()
+        }
+        // Only content:// is accepted, so another app cannot point at this app's private files by path.
+        viewModel.import(uris.filter { it.scheme == "content" && it.authority != "$packageName.files" })
+    }
+
+    private companion object {
+        const val LOCK_AFTER_MS = 60_000L
+    }
+}
