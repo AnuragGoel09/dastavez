@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.anurag.dastavez.core.files.OfficeText
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -19,21 +20,26 @@ class PageReader {
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
     suspend fun pageCount(file: File): Int = withContext(Dispatchers.IO) {
-        if (file.extension != "pdf") 1 else openPdf(file) { it.pageCount }
+        if (!file.isPdf()) 1 else openPdf(file) { it.pageCount }
     }
 
     suspend fun page(file: File, index: Int, width: Int = 1600): Bitmap = withContext(Dispatchers.IO) {
-        if (file.extension == "pdf") openPdf(file) { render(it, index, width) } else decodeImage(file, width)
+        if (file.isPdf()) openPdf(file) { render(it, index, width) } else decodeImage(file, width)
     }
 
     suspend fun readText(file: File, maxPages: Int = 5): String {
+        val extension = file.extension.lowercase()
+        if (!FileTypes.hasPages(extension)) {
+            return withContext(Dispatchers.IO) { file.inputStream().use { OfficeText.read(it, extension) } }.take(MAX_TEXT)
+        }
         val pages = minOf(pageCount(file), maxPages)
         val text = StringBuilder()
         for (index in 0 until pages) {
             val bitmap = page(file, index)
             text.appendLine(recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text)
+            bitmap.recycle()
         }
-        return text.toString().trim()
+        return text.toString().trim().take(MAX_TEXT)
     }
 
     private fun <T> openPdf(file: File, block: (PdfRenderer) -> T): T {
@@ -42,7 +48,7 @@ class PageReader {
                 return PdfRenderer(descriptor).use(block)
             }
         } catch (e: SecurityException) {
-            throw IOException("This PDF is password protected. Remove the password and import it again.", e)
+            throw IOException("This PDF is password protected, so the app cannot read or show it.", e)
         }
     }
 
@@ -60,4 +66,10 @@ class PageReader {
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             decoder.setTargetSampleSize(maxOf(1, info.size.width / width))
         }
+
+    private fun File.isPdf() = extension.equals("pdf", ignoreCase = true)
+
+    private companion object {
+        const val MAX_TEXT = 50_000
+    }
 }

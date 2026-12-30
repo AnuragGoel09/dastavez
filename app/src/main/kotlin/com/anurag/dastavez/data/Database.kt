@@ -6,10 +6,13 @@ import androidx.room.Delete
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "documents", indices = [Index(value = ["sha256"], unique = true)])
@@ -27,6 +30,34 @@ data class DocumentEntity(
     val favourite: Boolean = false,
     val addedAt: Long = System.currentTimeMillis(),
 )
+
+/** What the app knows about a file on the phone. The file itself is never changed. */
+@Entity(tableName = "found_files", indices = [Index(value = ["sha256"])])
+data class FoundFileEntity(
+    @PrimaryKey val path: String,
+    val size: Long,
+    val modified: Long,
+    val sha256: String,
+    val status: String,
+    val title: String = "",
+    val category: String = "",
+    val type: String = "",
+    val text: String = "",
+    val vehicleNumber: String? = null,
+    val expiryEpochDay: Long? = null,
+    val foundAt: Long = System.currentTimeMillis(),
+) {
+    companion object {
+        const val SUGGESTED = "SUGGESTED" // The rules recognized it.
+        const val UNSURE = "UNSURE" // A document, but of an unknown kind.
+        const val SAVED = "SAVED"
+        const val IGNORED = "IGNORED"
+        const val DUPLICATE = "DUPLICATE"
+        const val NOT_DOCUMENT = "NOT_DOCUMENT" // An ordinary photo.
+    }
+}
+
+val FoundFileEntity.name: String get() = path.substringAfterLast('/')
 
 @Dao
 interface DocumentDao {
@@ -49,7 +80,58 @@ interface DocumentDao {
     suspend fun delete(document: DocumentEntity)
 }
 
-@Database(entities = [DocumentEntity::class], version = 1, exportSchema = false)
+@Dao
+interface FoundFileDao {
+    @Query("SELECT * FROM found_files WHERE status IN ('SUGGESTED', 'UNSURE') ORDER BY modified DESC")
+    fun observeWaiting(): Flow<List<FoundFileEntity>>
+
+    @Query("SELECT * FROM found_files WHERE path = :path")
+    suspend fun find(path: String): FoundFileEntity?
+
+    @Query("SELECT path, size, modified FROM found_files")
+    suspend fun stamps(): List<FoundStamp>
+
+    @Query("SELECT * FROM found_files WHERE sha256 = :hash AND status != 'DUPLICATE' LIMIT 1")
+    suspend fun findByHash(hash: String): FoundFileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(file: FoundFileEntity)
+
+    @Query("UPDATE found_files SET status = :status WHERE path IN (:paths)")
+    suspend fun setStatus(paths: List<String>, status: String)
+
+    @Query("UPDATE found_files SET status = 'SAVED' WHERE sha256 = :hash")
+    suspend fun markSaved(hash: String)
+
+    @Query("DELETE FROM found_files WHERE path = :path")
+    suspend fun delete(path: String)
+
+    @Query("DELETE FROM found_files WHERE sha256 = :hash AND status = 'DUPLICATE'")
+    suspend fun forgetDuplicates(hash: String)
+
+    @Query("DELETE FROM found_files WHERE status = 'IGNORED'")
+    suspend fun forgetIgnored()
+}
+
+data class FoundStamp(val path: String, val size: Long, val modified: Long)
+
+@Database(entities = [DocumentEntity::class, FoundFileEntity::class], version = 2, exportSchema = false)
 abstract class DastavezDatabase : RoomDatabase() {
     abstract fun documents(): DocumentDao
+    abstract fun foundFiles(): FoundFileDao
+
+    companion object {
+        /** Keeps the documents saved with version 0.1. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `found_files` (`path` TEXT NOT NULL, `size` INTEGER NOT NULL, " +
+                        "`modified` INTEGER NOT NULL, `sha256` TEXT NOT NULL, `status` TEXT NOT NULL, `title` TEXT NOT NULL, " +
+                        "`category` TEXT NOT NULL, `type` TEXT NOT NULL, `text` TEXT NOT NULL, `vehicleNumber` TEXT, " +
+                        "`expiryEpochDay` INTEGER, `foundAt` INTEGER NOT NULL, PRIMARY KEY(`path`))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_found_files_sha256` ON `found_files` (`sha256`)")
+            }
+        }
+    }
 }

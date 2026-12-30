@@ -11,30 +11,51 @@ import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.search.AiSearch
 import com.anurag.dastavez.core.search.LocalSearch
 import com.anurag.dastavez.data.AiSettings
+import com.anurag.dastavez.data.AppSettings
 import com.anurag.dastavez.data.DastavezDatabase
 import com.anurag.dastavez.data.DocumentRepository
 import com.anurag.dastavez.data.FileStore
 import com.anurag.dastavez.data.PageReader
+import com.anurag.dastavez.scan.Notifications
+import com.anurag.dastavez.scan.PhoneScanner
+import com.anurag.dastavez.scan.ScanScheduler
 
 class DastavezApp : Application() {
     val container by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        Notifications.createChannels(this)
+        ScanScheduler.startRegularCheck(this)
+        if (container.settings.watchFiles) ScanScheduler.watch(this)
+    }
 }
 
 /** Manual dependency injection: every object is created and connected here. */
-class AppContainer(context: Context) {
+class AppContainer(val context: Context) {
     val providers = AiProviderRegistry(UrlConnectionHttpClient())
     val aiSettings = AiSettings(context, providers)
+    val settings = AppSettings(context)
     val files = FileStore(context)
     val pages = PageReader()
     val localSearch = LocalSearch()
     val aiSearch = AiSearch(aiSettings::activeProvider)
 
-    private val database = Room.databaseBuilder(context, DastavezDatabase::class.java, "dastavez.db").build()
+    val database: DastavezDatabase = Room.databaseBuilder(context, DastavezDatabase::class.java, "dastavez.db")
+        .addMigrations(DastavezDatabase.MIGRATION_1_2)
+        .build()
+
+    private val aiClassifier = AiClassifier(aiSettings::activeProvider)
 
     val repository = DocumentRepository(
+        context = context,
         dao = database.documents(),
+        found = database.foundFiles(),
         files = files,
         pages = pages,
-        classifier = ClassifierChain(listOf(RuleBasedClassifier(), AiClassifier(aiSettings::activeProvider))),
+        classifier = ClassifierChain(listOf(RuleBasedClassifier(), aiClassifier)),
+        aiOnly = ClassifierChain(listOf(aiClassifier)),
     )
+
+    val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository)
 }

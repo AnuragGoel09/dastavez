@@ -2,20 +2,22 @@
 
 A personal Android app to store, organize and find important documents.
 
-## What works in 0.1
+## What it does (0.2)
 
-- Add PDFs and images, or share them to Dastavez from another app
-- Read text on the phone (Latin script only), then suggest a title, category and expiry date
-- Suggest a new category when none fits. Nothing is created until you confirm
-- Offline search with synonyms, and an optional "Ask AI" search
-- Fingerprint, face or screen lock, and shortcuts to DigiLocker and mParivahan
-- Favourites, sharing and duplicate detection
+- Scans the phone for PDF, Word and Excel files (photos optional) and suggests where each belongs
+- Watches for new downloads and transfers, and notifies you when one looks like a document
+- Fixed offline rules for Bike, Car, House, Education, Identity, Work, Finance, Bills, Health and Travel
+- Links papers of the same vehicle by registration or chassis number
+- Offline search with synonyms, and optional AI suggestions and search
+- Edit details, star, share, zoom, expiry reminders, screen lock
+- Encrypted backup and restore
+
+A scan only reads files. It never moves, changes or deletes them, and never uses AI by itself.
+Text is read from Latin script only: 5 pages when you add a file, 3 pages in a scan.
 
 ## Not built yet
 
-- **Backup.** Uninstalling the app deletes its copies, so keep your original files
-- Automatic detection of new files on the phone
-- Expiry notifications and a home screen widget
+- Home screen widget, offline search by meaning, iPhone version
 
 ## Run it
 
@@ -25,8 +27,15 @@ A personal Android app to store, organize and find important documents.
 
 Core tests: `./gradlew :core:test`
 
-GitHub Actions also builds a test APK on every push. Each run signs it with a different key, so Android
-will not install one over another. Don't keep real documents in those builds.
+### Permanent signing key for GitHub builds
+
+Without it, GitHub signs every APK differently and Android refuses to update the installed app.
+Create the key once, keep a safe copy, and never commit it:
+
+    keytool -genkeypair -keystore ~/dastavez.jks -alias dastavez -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Dastavez"
+    base64 -i ~/dastavez.jks | pbcopy
+
+In the repo's Settings > Secrets and variables > Actions, add `KEYSTORE_BASE64` (paste) and `KEYSTORE_PASSWORD`.
 
 ## Design
 
@@ -52,11 +61,13 @@ It then appears in Settings. For services with an OpenAI-style API, no code is n
 
 ## Privacy
 
-- AI is off by default. The API key is entered in Settings and encrypted with Android Keystore.
+- A scan never sends anything to AI. "Suggest with AI" does so for one document, when you tap it.
+- AI is off by default. Once on, unrecognized documents you add yourself are sent for a suggestion. The API key is entered in Settings and encrypted with Android Keystore.
   Never put a key in the code.
 - Documents the rules recognize are never sent to AI, nor is text with common ID wording, or an Aadhaar or PAN number.
 - For other documents, known ID formats, phone numbers, emails and labelled birth dates are masked.
   Names and addresses are not.
 - "Ask AI" sends the question plus document titles, categories and types, but no document text.
 - These checks depend on the text being read correctly, so a blurry ID could be missed.
+- Backups are encrypted with AES-256-GCM, using a key made from your password.
 - Files sit in the app's private storage, protected by the phone's own encryption.

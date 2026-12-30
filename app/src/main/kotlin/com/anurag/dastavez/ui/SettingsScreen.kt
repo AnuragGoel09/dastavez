@@ -1,0 +1,159 @@
+package com.anurag.dastavez.ui
+
+import android.net.Uri
+import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.anurag.dastavez.core.ai.AiConfig
+import com.anurag.dastavez.data.AiSettings
+
+@Composable
+fun SettingsScreen(viewModel: MainViewModel) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Settings")
+        Column(
+            Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            BackupPanel(viewModel)
+            AiPanel(viewModel)
+            Panel {
+                Text("Ignored files", style = MaterialTheme.typography.titleMedium)
+                Text("Bring back files you ignored in Phone scan.")
+                OutlinedButton(onClick = viewModel::showIgnoredAgain) { Text("Check them again") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupPanel(viewModel: MainViewModel) {
+    var target by remember { mutableStateOf<Uri?>(null) }
+    var source by remember { mutableStateOf<Uri?>(null) }
+    val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target = it }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source = it }
+    Panel {
+        Text("Backup", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (viewModel.lastBackup == 0L) "No backup yet. Uninstalling the app deletes its copies of your documents."
+            else "Last backup ${DateUtils.getRelativeTimeSpanString(viewModel.lastBackup)}.",
+        )
+        Text(
+            "Makes one encrypted file. Save it somewhere off this phone, such as Google Drive.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { create.launch("Dastavez backup.dastavez") }, enabled = viewModel.documents.isNotEmpty()) { Text("Back up") }
+            OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }) { Text("Restore") }
+        }
+    }
+    target?.let { uri ->
+        PasswordDialog("Choose a backup password", "Without this password the backup cannot be opened, by you or anyone else.", isNew = true, { target = null }) {
+            viewModel.backup(uri, it)
+            target = null
+        }
+    }
+    source?.let { uri ->
+        PasswordDialog("Enter the backup password", "Documents that are already here are kept as they are.", isNew = false, { source = null }) {
+            viewModel.restore(uri, it)
+            source = null
+        }
+    }
+}
+
+@Composable
+private fun PasswordDialog(title: String, text: String, isNew: Boolean, onCancel: () -> Unit, onDone: (String) -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var repeated by remember { mutableStateOf("") }
+    val hidden = remember { PasswordVisualTransformation() }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text)
+                OutlinedTextField(
+                    password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = hidden,
+                    supportingText = { if (isNew) Text("At least 10 characters") },
+                )
+                if (isNew) OutlinedTextField(repeated, { repeated = it }, label = { Text("Repeat password") }, singleLine = true, visualTransformation = hidden)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onDone(password) },
+                enabled = if (isNew) password.length >= 10 && password == repeated else password.isNotEmpty(),
+            ) { Text(if (isNew) "Back up" else "Restore") }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun AiPanel(viewModel: MainViewModel) {
+    var id by remember { mutableStateOf(viewModel.activeProviderId) }
+    var config by remember(id) { mutableStateOf(viewModel.config(id)) }
+    Panel {
+        Text("AI (optional)", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "When on, a document you add that the app does not recognize is sent to this provider for a suggestion. " +
+                "Recognized documents, and text with ID wording or numbers, stay on your phone. Phone scans never use AI unless you tap Suggest with AI. " +
+                "Names and addresses are not hidden.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ProviderOption("Off", id == AiSettings.OFF) { id = AiSettings.OFF }
+        viewModel.providers.forEach { factory -> ProviderOption(factory.displayName, id == factory.id) { id = factory.id } }
+        if (id != AiSettings.OFF) {
+            OutlinedTextField(
+                value = config.apiKey, onValueChange = { config = config.copy(apiKey = it) }, modifier = Modifier.fillMaxWidth(),
+                label = { Text("API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+            )
+            OutlinedTextField(config.model, { config = config.copy(model = it) }, Modifier.fillMaxWidth(), label = { Text("Model") }, singleLine = true)
+            OutlinedTextField(config.baseUrl, { config = config.copy(baseUrl = it) }, Modifier.fillMaxWidth(), label = { Text("Address") }, singleLine = true)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { viewModel.saveAi(id, config.trimmed()) }) { Text("Save") }
+            if (id != AiSettings.OFF) OutlinedButton(onClick = { viewModel.testAi(id, config.trimmed()) }) { Text("Test") }
+        }
+    }
+}
+
+private fun AiConfig.trimmed() = AiConfig(apiKey.trim(), model.trim(), baseUrl.trim())
+
+@Composable
+private fun ProviderOption(label: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, onClick = onSelect).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(label)
+    }
+}

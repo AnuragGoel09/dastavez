@@ -3,70 +3,117 @@ package com.anurag.dastavez.core.classify
 import java.time.DateTimeException
 import java.time.LocalDate
 
+/** The fixed set of categories the rules use. AI and the user may add others. */
+object Categories {
+    const val BIKE = VehicleKind.BIKE
+    const val CAR = VehicleKind.CAR
+    const val HOUSE = "House"
+    const val EDUCATION = "Education"
+    const val IDENTITY = "Identity"
+    const val WORK = "Work"
+    const val FINANCE = "Finance"
+    const val BILLS = "Bills"
+    const val HEALTH = "Health"
+    const val TRAVEL = "Travel"
+
+    /** Always offered, even before a document uses them. */
+    val defaults = listOf(BIKE, HOUSE, EDUCATION, IDENTITY)
+}
+
 /** Free, offline and private. Handles documents with a predictable format. */
 class RuleBasedClassifier : DocumentClassifier {
 
     private class Rule(
         val type: String,
-        val category: String,
-        val isIdentity: Boolean = false,
-        val isVehicle: Boolean = false,
+        /** Null means the category depends on the vehicle. */
+        val category: String?,
         vararg patterns: String,
+        val isIdentity: Boolean = false,
     ) {
         private val regexes = patterns.map { Regex(it, RegexOption.IGNORE_CASE) }
         fun matches(text: String) = regexes.all { it.containsMatchIn(text) }
     }
 
     // Order matters: specific documents come before general ones.
-    private val rules = listOf(
-        Rule("PUC", "Vehicle", false, true, "pollution under control"),
-        Rule("Insurance", "Vehicle", false, true, "insur", "policy", "chassis|engine no|registration (no|number|mark)|two wheeler|private car"),
-        Rule("RC", "Vehicle", true, true, "registration certificate|certificate of registration", "chassis|engine|vehicle|maker"),
-        Rule("Driving Licence", "Identity", true, false, "driving licen[cs]e"),
-        Rule("Rent Agreement", "House", false, false, "rent(al)? agreement|lease (agreement|deed)|leave and licen[cs]e"),
-        Rule("Rent Receipt", "House", false, false, "rent receipt"),
-        Rule("Passport", "Identity", true, false, "republic of india", "passport"),
-        Rule("Aadhaar", "Identity", true, false, "aadha+r|unique identification authority"),
-        Rule("PAN Card", "Identity", true, false, "income tax department|permanent account number", "permanent account number"),
-        Rule("Marksheet", "Education", false, false, "mark ?sheet|statement of marks|grade (card|sheet)|marks statement"),
-        Rule("Degree Certificate", "Education", false, false, "university|institute|college", "degree of|bachelor of|master of"),
-        Rule("Health Insurance", "Health", false, false, "health", "insur", "policy"),
+    private val textRules = listOf(
+        Rule("PUC", null, "pollution under control"),
+        Rule("Insurance", null, "insur", "policy (no|number|schedule|period)|certificate of insurance|insured|policy", "chassis|engine no|registration (no|number|mark)|two[ -]?wheeler|private car|motor insurance"),
+        Rule("Service Bill", null, "job ?card|service (invoice|bill|history)|labou?r charges", "vehicle|chassis|odometer|\\bkms?\\b"),
+        Rule("Invoice", null, "invoice|bill of sale|cash memo|quotation", "chassis|engine no|frame no|ex[ -]?showroom|vehicle"),
+        Rule("RC", null, "registration certificate|certificate of registration", "chassis|engine|vehicle|maker", isIdentity = true),
+        Rule("Rent Agreement", Categories.HOUSE, "rent(al)? agreement|lease (agreement|deed)|leave and licen[cs]e"),
+        Rule("Rent Receipt", Categories.HOUSE, "rent receipt"),
+        Rule("Payslip", Categories.WORK, "pay ?slip|salary slip"),
+        Rule("Offer Letter", Categories.WORK, "offer letter|letter of offer|offer of employment|appointment letter"),
+        Rule("Experience Letter", Categories.WORK, "experience (letter|certificate)|relieving letter"),
+        Rule("Income Tax Return", Categories.FINANCE, "income tax return|\\bitr-?v\\b"),
+        Rule("Form 16", Categories.FINANCE, "form no\\.? ?16|form 16"),
+        Rule("Bank Statement", Categories.FINANCE, "statement of account|account statement|bank statement"),
+        Rule("Marksheet", Categories.EDUCATION, "mark ?sheet|statement of marks|grade (card|sheet)|marks statement"),
+        Rule("Degree Certificate", Categories.EDUCATION, "university|institute|college", "degree of|bachelor of|master of", "conferred|awarded|hereby|certif"),
+        Rule("Admit Card", Categories.EDUCATION, "admit card|hall ticket"),
+        Rule("Driving Licence", Categories.IDENTITY, "driving licen[cs]e", isIdentity = true),
+        Rule("Passport", Categories.IDENTITY, "republic of india", "passport", isIdentity = true),
+        Rule("Voter ID", Categories.IDENTITY, "election commission", isIdentity = true),
+        Rule("PAN Card", Categories.IDENTITY, "permanent account number", "income tax department", isIdentity = true),
+        Rule("Aadhaar", Categories.IDENTITY, "aadha+r|unique identification", "unique identification|uidai|government of india|date of birth|\\bdob\\b|year of birth", isIdentity = true),
+        Rule("Health Insurance", Categories.HEALTH, "health", "insur", "policy"),
+        Rule("Medical Record", Categories.HEALTH, "prescription|discharge summary|lab(oratory)? report|patient name"),
+        Rule("Ticket", Categories.TRAVEL, "boarding pass|e-?ticket|\\bpnr\\b"),
+        Rule("Electricity Bill", Categories.BILLS, "electricity", "bill|units consumed|consumer (no|number)"),
+        Rule("Phone or Internet Bill", Categories.BILLS, "broadband|postpaid|fib(er|re)net", "bill|invoice"),
+        Rule("Resume", Categories.WORK, "curriculum vitae|\\bresume\\b|work experience|professional experience", "education|skills"),
+    )
+
+    // Used when the text says nothing useful, for example a blurry scan named "RC.pdf".
+    private val nameRules = listOf(
+        Rule("PUC", null, word("puc|pollution")),
+        Rule("RC", null, word("rc|registration certificate"), isIdentity = true),
+        Rule("Insurance", null, word("insurance"), word("bike|car|vehicle|scooter|two wheeler")),
+        Rule("Invoice", null, word("invoice|bill"), word("bike|car|vehicle|scooter")),
+        Rule("Driving Licence", Categories.IDENTITY, word("dl|driving licen[cs]e|licen[cs]e"), isIdentity = true),
+        Rule("Aadhaar", Categories.IDENTITY, word("aa?dha+r( card)?"), isIdentity = true),
+        Rule("PAN Card", Categories.IDENTITY, word("pan( card)?|pancard"), isIdentity = true),
+        Rule("Passport", Categories.IDENTITY, word("passport"), isIdentity = true),
+        Rule("Marksheet", Categories.EDUCATION, word("mark ?sheets?")),
+        Rule("Degree Certificate", Categories.EDUCATION, word("degree|diploma")),
+        Rule("Rent Agreement", Categories.HOUSE, word("rent(al)?( agreement)?|lease")),
+        Rule("Resume", Categories.WORK, word("resume|cv")),
+        Rule("Offer Letter", Categories.WORK, word("offer letter")),
+        Rule("Payslip", Categories.WORK, word("pay ?slip|salary slip")),
     )
 
     override suspend fun classify(input: ClassificationInput): Classification? {
-        val rule = rules.firstOrNull { it.matches(input.text) } ?: return null
-        val number = if (rule.isVehicle) VehicleNumber.find(input.text) else null
-        val category = if (rule.isVehicle) vehicleCategory(input, number) else rule.category
+        val name = input.fileName.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        val rule = textRules.firstOrNull { it.matches(input.text) }
+            ?: nameRules.firstOrNull { it.matches(name) }
+            ?: return null
+        val isVehicle = rule.category == null
+        val category = rule.category ?: vehicleCategory(input, name)
         return Classification(
-            title = if (rule.isVehicle) "$category ${rule.type}" else rule.type,
+            title = if (isVehicle) "$category ${rule.type}" else rule.type,
             category = category,
             type = rule.type,
-            expiry = ExpiryExtractor.find(input.text),
-            vehicleNumber = number,
+            expiry = if (rule.type in withExpiry) ExpiryExtractor.find(input.text) else null,
+            vehicleNumber = if (isVehicle) VehicleIds.registration(input.text) else null,
             isIdentity = rule.isIdentity,
             source = Classification.Source.RULES,
         )
     }
 
-    private fun vehicleCategory(input: ClassificationInput, number: String?): String =
-        number?.let { input.vehicleCategories[it] }
-            ?: when {
-                BIKE.containsMatchIn(input.text) -> "Bike"
-                CAR.containsMatchIn(input.text) -> "Car"
-                else -> "Vehicle"
-            }
+    /** Known vehicle first, then words in the document, then the vehicle category already in use. */
+    private fun vehicleCategory(input: ClassificationInput, name: String): String =
+        VehicleIds.all(input.text).firstNotNullOfOrNull { input.vehicleCategories[it] }
+            ?: VehicleKind.of(input.text)
+            ?: Regex("\\b(bike|scooter|car)\\b", RegexOption.IGNORE_CASE).find(name)
+                ?.let { if (it.value.equals("car", true)) VehicleKind.CAR else VehicleKind.BIKE }
+            ?: CategoryMatcher.reuseOrCreate(VehicleKind.UNKNOWN, input.existingCategories)
 
-    private companion object {
-        val BIKE = Regex("motor ?cycle|m-cycle|scooter|two[ -]?wheeler|\\b2WN\\b", RegexOption.IGNORE_CASE)
-        val CAR = Regex("motor ?car|private car|\\bLMV\\b|four[ -]?wheeler", RegexOption.IGNORE_CASE)
+    companion object {
+        val vehicleTypes = setOf("PUC", "Insurance", "Service Bill", "Invoice", "RC")
+        private val withExpiry = setOf("PUC", "Insurance", "RC", "Driving Licence", "Passport", "Health Insurance", "Rent Agreement")
+        private fun word(pattern: String) = "(^| )($pattern)( |$)"
     }
-}
-
-object VehicleNumber {
-    private val pattern = Regex("""\b([A-Z]{2}[ -]?\d{1,2}[ -]?[A-Z]{1,3}[ -]?\d{4}|\d{2}[ -]?BH[ -]?\d{4}[ -]?[A-Z]{1,2})\b""")
-
-    fun find(text: String): String? =
-        pattern.find(text.uppercase())?.value?.filter { it.isLetterOrDigit() }
 }
 
 /** Finds a date that follows an expiry phrase. Day comes first, as in Indian documents. */

@@ -17,11 +17,16 @@ import com.anurag.dastavez.core.ai.AiConfig
 import com.anurag.dastavez.core.ai.AiException
 import com.anurag.dastavez.core.ai.AiProviderFactory
 import com.anurag.dastavez.core.ai.AiRequest
+import com.anurag.dastavez.core.ai.PrivacyPolicy
 import com.anurag.dastavez.core.search.SearchableDocument
 import com.anurag.dastavez.data.AiSettings
 import com.anurag.dastavez.data.DocumentDraft
 import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.DocumentRepository
+import com.anurag.dastavez.data.FoundFileEntity
+import com.anurag.dastavez.scan.ScanProgress
+import com.anurag.dastavez.scan.ScanScheduler
+import com.anurag.dastavez.scan.StorageAccess
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,27 +35,39 @@ import kotlinx.coroutines.withContext
 
 sealed interface Screen {
     data object Home : Screen
+    data object Found : Screen
     data object Settings : Screen
-    data class Viewer(val id: Long) : Screen
+    data class Category(val name: String) : Screen
+    data class Viewer(val id: Long, val from: Screen) : Screen
+    data class Edit(val id: Long, val from: Screen) : Screen
 }
 
 class MainViewModel(private val app: AppContainer) : ViewModel() {
     var screen by mutableStateOf<Screen>(Screen.Home)
     var documents by mutableStateOf(emptyList<DocumentEntity>()); private set
+    var waiting by mutableStateOf(emptyList<FoundFileEntity>()); private set
+    var scanProgress by mutableStateOf<ScanProgress?>(null); private set
+    var selected by mutableStateOf(emptySet<String>()); private set
     var query by mutableStateOf(""); private set
-    var selectedCategory by mutableStateOf<String?>(null)
     var draft by mutableStateOf<DocumentDraft?>(null); private set
     var busy by mutableStateOf<String?>(null); private set
     var message by mutableStateOf<String?>(null); private set
+    var storageGranted by mutableStateOf(StorageAccess.granted(app.context)); private set
+    var watching by mutableStateOf(app.settings.watchFiles); private set
+    var includePhotos by mutableStateOf(app.settings.includePhotos); private set
+    var lastBackup by mutableStateOf(app.settings.lastBackup); private set
+    var aiReady by mutableStateOf(app.aiSettings.activeProvider() != null); private set
     private var aiMatches by mutableStateOf<List<Long>?>(null)
 
     private val pending = ArrayDeque<Uri>()
 
     val categories: List<String> get() = DocumentRepository.categories(documents)
+    val recognized: List<FoundFileEntity> get() = waiting.filter { it.status == FoundFileEntity.SUGGESTED }
+    val unsure: List<FoundFileEntity> get() = waiting.filter { it.status == FoundFileEntity.UNSURE }
+    val lastScan: Long get() = app.settings.lastScan
 
-    val visibleDocuments: List<DocumentEntity>
+    val searchResults: List<DocumentEntity>
         get() {
-            if (query.isBlank()) return documents.filter { selectedCategory == null || it.category == selectedCategory }
             val ids = aiMatches ?: app.localSearch.rank(query, searchable())
             val byId = documents.associateBy { it.id }
             return ids.mapNotNull { byId[it] }
@@ -58,10 +75,20 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     init {
         viewModelScope.launch { app.repository.documents.collect { documents = it } }
+        viewModelScope.launch {
+            app.repository.waiting.collect { items ->
+                waiting = items
+                val paths = items.map { it.path }.toSet()
+                selected = selected.filter { it in paths }.toSet()
+            }
+        }
+        viewModelScope.launch { app.scanner.progress.collect { scanProgress = it } }
     }
 
     fun showMessage(text: String) { message = text }
     fun messageShown() { message = null }
+
+    // Search
 
     fun search(text: String) {
         query = text
@@ -69,21 +96,18 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     fun askAi() = work("Asking AI…") {
-        if (app.aiSettings.activeProvider() == null) {
-            message = "Set up an AI provider in Settings first."
-        } else {
-            val asked = query
-            val found = app.aiSearch.search(asked, searchable())
-            if (asked == query) {
-                aiMatches = found
-                if (found.isEmpty()) message = "AI found no matching document."
-            }
+        val asked = query
+        val found = app.aiSearch.search(asked, searchable())
+        if (asked == query) {
+            aiMatches = found
+            if (found.isEmpty()) message = "AI found no matching document."
         }
     }
 
     private fun searchable() = documents.map { SearchableDocument(it.id, it.title, it.category, it.type, it.text) }
 
-    // Files are reviewed one at a time.
+    // Adding documents, reviewed one at a time
+
     fun import(uris: List<Uri>) {
         pending.addAll(uris)
         next()
@@ -95,32 +119,119 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         work("Reading document…") { draft = app.repository.prepare(uri) }
     }
 
+    fun review(file: FoundFileEntity) = work("Opening…") { draft = app.repository.prepare(file) }
+
+    fun canAskAi(draft: DocumentDraft) = aiReady && draft.suggestion == null && PrivacyPolicy.mayLeavePhone(draft.text)
+
+    fun suggestWithAi() {
+        val current = draft ?: return
+        work("Asking AI…") {
+            val better = app.repository.suggestWithAi(current)
+            if (better == null) message = "AI could not tell what this is." else if (draft == current) draft = better
+        }
+    }
+
     fun saveDraft(title: String, category: String, expiry: LocalDate?) {
         val current = draft ?: return
         work("Saving…") {
             app.repository.save(current, title, category, expiry)
             draft = null
+            message = "Saved to $category."
         }
     }
 
     fun discardDraft() {
         val current = draft ?: return
+        if (busy != null) return
         draft = null
-        work("Discarding…") { app.repository.discard(current) }
+        work("Closing…") { app.repository.discard(current) }
+    }
+
+    // Phone scan
+
+    /** Called whenever the app comes to the front, for example after the permission screen. */
+    fun refreshAccess() {
+        storageGranted = StorageAccess.granted(app.context)
+        if (storageGranted && watching) ScanScheduler.scanNow(app.context)
+    }
+
+    fun startScan() {
+        if (app.settings.lastScan == 0L) changeWatching(true)
+        ScanScheduler.scanNow(app.context)
+    }
+
+    fun changeWatching(on: Boolean) {
+        watching = on
+        app.settings.watchFiles = on
+        if (on) ScanScheduler.watch(app.context) else ScanScheduler.stopWatching(app.context)
+    }
+
+    fun changePhotos(on: Boolean) {
+        includePhotos = on
+        app.settings.includePhotos = on
+        if (on && storageGranted) ScanScheduler.scanNow(app.context)
+    }
+
+    fun toggle(paths: List<String>) {
+        selected = if (selected.containsAll(paths)) selected - paths.toSet() else selected + paths
+    }
+
+    fun saveSelected() {
+        val items = recognized.filter { it.path in selected }
+        work("Saving ${items.size} documents…") {
+            val failed = app.repository.saveFound(items) { busy = "Saving $it of ${items.size}…" }
+            message = if (failed == 0) "Saved ${items.size} documents." else "Saved ${items.size - failed}. $failed could not be saved."
+        }
+    }
+
+    fun ignore(paths: List<String>) {
+        viewModelScope.launch { app.repository.ignore(paths) }
+    }
+
+    fun showIgnoredAgain() {
+        viewModelScope.launch {
+            app.repository.forgetIgnored()
+            if (storageGranted) ScanScheduler.scanNow(app.context)
+            message = "Ignored files will be checked again."
+        }
+    }
+
+    // Saved documents
+
+    fun update(document: DocumentEntity, done: () -> Unit) = work("Saving…") {
+        app.repository.update(document)
+        done()
     }
 
     fun toggleFavourite(document: DocumentEntity) {
-        viewModelScope.launch { app.repository.toggleFavourite(document) }
+        viewModelScope.launch { app.repository.update(document.copy(favourite = !document.favourite)) }
     }
 
-    fun delete(document: DocumentEntity) {
-        screen = Screen.Home
+    fun delete(document: DocumentEntity, returnTo: Screen) {
+        screen = returnTo
         viewModelScope.launch { app.repository.delete(document) }
     }
 
     suspend fun pageCount(document: DocumentEntity): Int = app.pages.pageCount(app.files.file(document.storedName))
-    suspend fun page(document: DocumentEntity, index: Int): Bitmap = app.pages.page(app.files.file(document.storedName), index)
+    suspend fun page(document: DocumentEntity, index: Int, width: Int = 1600): Bitmap =
+        app.pages.page(app.files.file(document.storedName), index, width)
     suspend fun shareUri(document: DocumentEntity): Uri = withContext(Dispatchers.IO) { app.files.shareUri(document) }
+
+    // Backup
+
+    fun backup(target: Uri, password: String) = work("Making backup…") {
+        val count = app.repository.backup(target, password.toCharArray())
+        app.settings.lastBackup = System.currentTimeMillis()
+        lastBackup = app.settings.lastBackup
+        message = "Backed up $count documents."
+    }
+
+    fun restore(source: Uri, password: String) = work("Restoring…") {
+        val result = app.repository.restore(source, password.toCharArray())
+        message = "Restored ${result.added} documents. ${result.skipped} were skipped, usually because they are already here."
+    }
+
+    // AI settings
 
     val providers: List<AiProviderFactory> get() = app.providers.factories
     val activeProviderId: String get() = app.aiSettings.providerId
@@ -129,7 +240,8 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     fun saveAi(id: String, config: AiConfig) {
         app.aiSettings.providerId = id
         if (id != AiSettings.OFF) app.aiSettings.save(id, config)
-        message = "Settings saved."
+        aiReady = app.aiSettings.activeProvider() != null
+        message = if (id == AiSettings.OFF || aiReady) "AI settings saved." else "Saved, but AI needs a key, a model and an https address."
     }
 
     fun testAi(id: String, config: AiConfig) = work("Testing…") {

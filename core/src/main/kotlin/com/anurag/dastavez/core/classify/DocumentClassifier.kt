@@ -7,7 +7,7 @@ data class ClassificationInput(
     val text: String,
     val fileName: String,
     val existingCategories: List<String>,
-    /** Vehicle number to category, learned from saved documents. */
+    /** Registration or chassis number to category, learned from saved documents. */
     val vehicleCategories: Map<String, String> = emptyMap(),
 )
 
@@ -49,18 +49,27 @@ class ClassifierChain(private val classifiers: List<DocumentClassifier>) {
 
 /** Prevents near-duplicate categories such as "Car", "Cars" and "My Car". */
 object CategoryMatcher {
+    private val vehicleWords = setOf("vehicle", "automobile", "transport", "auto")
     private val groups = listOf(
         setOf("bike", "motorcycle", "motorbike", "scooter", "two wheeler"),
         setOf("car", "four wheeler"),
         setOf("house", "home", "rent", "rental", "flat", "apartment", "housing"),
         setOf("education", "school", "college", "university", "academic", "academics"),
         setOf("health", "medical", "hospital"),
-        setOf("identity", "id", "id card", "identity document"),
+        setOf("identity", "id", "id card", "identification"),
+        setOf("work", "job", "office", "career", "employment"),
+        setOf("finance", "bank", "banking", "tax", "financial"),
+        setOf("bill", "utility", "utilities", "utility bill"),
+        setOf("travel", "trip", "ticket"),
     )
 
     fun reuseOrCreate(proposed: String, existing: List<String>): String {
         val key = normalize(proposed)
         existing.firstOrNull { normalize(it) == key }?.let { return it }
+        // A plain "Vehicle" category is never created next to an existing Bike or Car.
+        if (key in vehicleWords) {
+            existing.firstOrNull { it in listOf(VehicleKind.BIKE, VehicleKind.CAR) }?.let { return it }
+        }
         val group = groups.firstOrNull { key in it }
         if (group != null) existing.firstOrNull { normalize(it) in group }?.let { return it }
         return proposed.trim().replaceFirstChar { it.uppercase() }

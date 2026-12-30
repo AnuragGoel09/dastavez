@@ -1,0 +1,144 @@
+package com.anurag.dastavez.scan
+
+import android.os.Environment
+import com.anurag.dastavez.core.classify.Classification
+import com.anurag.dastavez.core.classify.RuleBasedClassifier
+import com.anurag.dastavez.core.files.FileStamp
+import com.anurag.dastavez.core.files.ScanRules
+import com.anurag.dastavez.data.AppSettings
+import com.anurag.dastavez.data.DocumentDao
+import com.anurag.dastavez.data.DocumentRepository
+import com.anurag.dastavez.data.FileStore
+import com.anurag.dastavez.data.FileTypes
+import com.anurag.dastavez.data.FoundFileDao
+import com.anurag.dastavez.data.FoundFileEntity
+import com.anurag.dastavez.data.PageReader
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
+
+data class ScanProgress(val done: Int, val total: Int)
+
+/**
+ * Finds documents on the phone and suggests where they belong. It only reads files.
+ * Results are stored one by one, so an interrupted scan continues where it stopped.
+ * Classification uses the offline rules only. A scan never sends anything to AI.
+ */
+class PhoneScanner(
+    private val documents: DocumentDao,
+    private val found: FoundFileDao,
+    private val files: FileStore,
+    private val pages: PageReader,
+    private val settings: AppSettings,
+    private val repository: DocumentRepository,
+) {
+    private val rules = RuleBasedClassifier()
+    private val lock = Mutex()
+    private val mutableProgress = MutableStateFlow<ScanProgress?>(null)
+    val progress: StateFlow<ScanProgress?> = mutableProgress.asStateFlow()
+
+    /** Returns the newly recognized documents. */
+    suspend fun scan(): List<FoundFileEntity> = lock.withLock {
+        withContext(Dispatchers.IO) {
+            try {
+                mutableProgress.value = ScanProgress(0, 0)
+                run()
+            } finally {
+                mutableProgress.value = null
+            }
+        }
+    }
+
+    private suspend fun run(): List<FoundFileEntity> {
+        val root = Environment.getExternalStorageDirectory()
+        // Without this check, a storage problem would look as if every file had been deleted.
+        if (root.listFiles() == null) throw IOException("Could not read the phone's storage.")
+
+        val current = list(root)
+        val diff = ScanRules.diff(found.stamps().map { FileStamp(it.path, it.size, it.modified) }, current)
+        val recognized = mutableListOf<FoundFileEntity>()
+        diff.toRead.forEachIndexed { index, stamp ->
+            coroutineContext.ensureActive()
+            mutableProgress.value = ScanProgress(index, diff.toRead.size)
+            try {
+                val result = examine(stamp)
+                if (result.status == FoundFileEntity.SUGGESTED) recognized += result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                // The file was removed or is locked right now. The next scan tries again.
+            }
+        }
+        diff.gone.forEach { path ->
+            val old = found.find(path) ?: return@forEach
+            found.delete(path)
+            found.forgetDuplicates(old.sha256) // A remaining copy is looked at again next time.
+        }
+        settings.lastScan = System.currentTimeMillis()
+        return recognized
+    }
+
+    private fun list(root: File): List<FileStamp> =
+        root.walkTopDown()
+            .onEnter { it == root || ScanRules.shouldEnter(it.relativeTo(root).invariantSeparatorsPath) }
+            .filter { it.isFile && ScanRules.accepts(it.name, it.length(), settings.includePhotos) }
+            .map { FileStamp(it.path, it.length(), it.lastModified()) }
+            .toList()
+
+    private suspend fun examine(stamp: FileStamp): FoundFileEntity {
+        val file = File(stamp.path)
+        val hash = files.hash(file)
+        val base = FoundFileEntity(stamp.path, stamp.size, stamp.modified, hash, FoundFileEntity.UNSURE)
+        val twin = found.findByHash(hash)?.takeIf { it.path != stamp.path }
+        val result = when {
+            documents.findByHash(hash) != null -> base.copy(status = FoundFileEntity.SAVED)
+            twin != null && File(twin.path).exists() -> base.copy(status = FoundFileEntity.DUPLICATE)
+            twin != null -> { // Moved or renamed: keep what was already decided.
+                found.delete(twin.path)
+                twin.copy(path = stamp.path, size = stamp.size, modified = stamp.modified)
+            }
+            else -> read(file, base)
+        }
+        found.put(result)
+        return result
+    }
+
+    private suspend fun read(file: File, base: FoundFileEntity): FoundFileEntity {
+        val text = try {
+            pages.readText(file, maxPages = 3)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            "" // Password protected or damaged. The file name may still tell what it is.
+        }
+        val match = rules.classify(repository.input(text, file.name))
+        return when {
+            match != null -> base.with(match, text)
+            FileTypes.isImage(file.extension) -> base.copy(status = FoundFileEntity.NOT_DOCUMENT)
+            else -> base.copy(title = file.nameWithoutExtension, text = text.take(MAX_FOUND_TEXT))
+        }
+    }
+
+    private fun FoundFileEntity.with(match: Classification, text: String) = copy(
+        status = FoundFileEntity.SUGGESTED,
+        title = match.title,
+        category = match.category,
+        type = match.type,
+        text = text.take(MAX_FOUND_TEXT),
+        vehicleNumber = match.vehicleNumber,
+        expiryEpochDay = match.expiry?.toEpochDay(),
+    )
+
+    private companion object {
+        const val MAX_FOUND_TEXT = 20_000 // Many found files are kept in memory at once.
+    }
+}

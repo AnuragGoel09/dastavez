@@ -20,6 +20,7 @@ import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
 import com.anurag.dastavez.ui.DastavezRoot
 import com.anurag.dastavez.ui.MainViewModel
+import com.anurag.dastavez.ui.Screen
 
 class MainActivity : FragmentActivity() {
     private val viewModel: MainViewModel by viewModels { MainViewModel.Factory }
@@ -31,19 +32,24 @@ class MainActivity : FragmentActivity() {
         // Hides documents from screenshots and the recent apps screen.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        if (savedInstanceState == null) importShared(intent)
+        if (savedInstanceState == null) handle(intent)
         setContent { DastavezRoot(viewModel, unlocked, onUnlock = ::unlock) }
         unlock()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        importShared(intent)
+        handle(intent)
     }
 
     override fun onStop() {
         super.onStop()
         stoppedAt = SystemClock.elapsedRealtime()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshAccess()
     }
 
     override fun onStart() {
@@ -77,6 +83,11 @@ class MainActivity : FragmentActivity() {
         )
     }
 
+    private fun handle(intent: Intent) {
+        if (intent.getBooleanExtra(OPEN_FOUND, false)) viewModel.screen = Screen.Found
+        importShared(intent)
+    }
+
     private fun importShared(intent: Intent) {
         val uris = when (intent.action) {
             Intent.ACTION_SEND ->
@@ -86,10 +97,11 @@ class MainActivity : FragmentActivity() {
             else -> emptyList()
         }
         // Only content:// is accepted, so another app cannot point at this app's private files by path.
-        viewModel.import(uris.filter { it.scheme == "content" && it.authority != "$packageName.files" })
+        if (uris.isNotEmpty()) viewModel.import(uris.filter { it.scheme == "content" && it.authority != "$packageName.files" })
     }
 
-    private companion object {
-        const val LOCK_AFTER_MS = 60_000L
+    companion object {
+        const val OPEN_FOUND = "open_found"
+        private const val LOCK_AFTER_MS = 60_000L
     }
 }

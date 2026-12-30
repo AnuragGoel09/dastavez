@@ -13,8 +13,19 @@ android {
         applicationId = "com.anurag.dastavez"
         minSdk = 28
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+    }
+
+    // Set by GitHub Actions. With one permanent key, updates install without losing data.
+    val keystore: String? = System.getenv("DASTAVEZ_KEYSTORE")
+    if (!keystore.isNullOrBlank()) {
+        signingConfigs.getByName("debug") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("DASTAVEZ_KEYSTORE_PASSWORD")
+            keyAlias = "dastavez"
+            keyPassword = System.getenv("DASTAVEZ_KEYSTORE_PASSWORD")
+        }
     }
 
     compileOptions {
@@ -32,6 +43,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
@@ -42,6 +54,8 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // The bundled model works offline from the first launch.
     implementation("com.google.mlkit:text-recognition:16.0.1")

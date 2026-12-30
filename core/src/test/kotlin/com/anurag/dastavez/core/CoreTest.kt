@@ -65,13 +65,13 @@ class CoreTest {
 
     @Test fun aiReusesSimilarCategory() {
         val ai = FakeAi("CATEGORY: Home\nTITLE: Wifi Bill\nTYPE: Bill\nEXPIRY: NONE")
-        assertEquals("House", classify("Broadband invoice", ai).classification!!.category)
+        assertEquals("House", classify("Wifi plan for the flat", ai).classification!!.category)
     }
 
     @Test fun identityTextNeverReachesAi() {
         val ai = FakeAi("CATEGORY: X\nTITLE: Y")
         assertNull(classify("Some form quoting 0000 0000 0000", ai).classification)
-        assertNull(classify("Election Commission photo card", ai).classification)
+        assertEquals("Voter ID", classify("Election Commission photo card", ai).classification!!.type)
         assertNull(ai.last)
     }
 
