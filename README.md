@@ -2,7 +2,7 @@
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.4.1)
+## What it does (0.4.2)
 
 - Notifications with an icon and colour per kind: expiry reminders, papers saved for you (with Undo), papers that
   need an answer, and live scan progress with Stop. A locked phone shows no details
@@ -61,7 +61,7 @@ In the repo's Settings > Secrets and variables > Actions, add `KEYSTORE_BASE64` 
 | Adapter | `GeminiProvider`, `OpenAiCompatibleProvider` | Hide each vendor's API format |
 | Decorator | `RedactingAiProvider` | Masks ID numbers for every provider |
 | Chain of Responsibility | `ClassifierChain` | Free offline rules first, then AI |
-| Adapter in Java | `GemmaEngine` | Keeps a library built with a newer Kotlin away from the Kotlin code |
+| Adapter | `GemmaEngine` | Calls a library built with newer tools by name, so the compiler never sees it |
 | Specification | `Packs`, `OwnerMatcher` | Rules for what belongs where, as plain testable data |
 | Repository | `DocumentRepository` | One entry point to files and the database |
 

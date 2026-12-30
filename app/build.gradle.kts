@@ -13,8 +13,8 @@ android {
         applicationId = "com.anurag.dastavez"
         minSdk = 28
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.4.1"
+        versionCode = 8
+        versionName = "0.4.2"
     }
 
     // Set by GitHub Actions. With one permanent key, updates install without losing data.
@@ -58,9 +58,9 @@ dependencies {
 
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
-    // Runs the optional on-phone model. It is built with a newer Kotlin, so its Kotlin libraries are left out
-    // and only GemmaEngine.java touches it.
-    implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.1") {
+    // Runs the optional on-phone model. It is built with a newer Kotlin than this app, so it is packed into the app
+    // but kept away from the compiler (runtimeOnly), and its own Kotlin libraries are left out. See GemmaEngine.kt.
+    runtimeOnly("com.google.ai.edge.litertlm:litertlm-android:0.20.1") {
         exclude(group = "org.jetbrains.kotlin")
         exclude(group = "org.jetbrains.kotlinx")
     }

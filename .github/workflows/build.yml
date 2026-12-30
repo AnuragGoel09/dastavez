@@ -25,7 +25,7 @@ jobs:
           else
             echo "::warning::No permanent signing key. This APK cannot update an installed one."
           fi
-      - run: ./gradlew :core:test :app:assembleDebug
+      - run: ./gradlew :core:test :app:assembleDebug --continue
         env:
           DASTAVEZ_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       - uses: actions/upload-artifact@v4
