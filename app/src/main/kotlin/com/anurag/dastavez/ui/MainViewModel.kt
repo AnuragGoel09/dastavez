@@ -238,17 +238,22 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     fun saveProfile(changed: OwnerProfile) {
         profile = changed
         app.settings.profile = changed
+        matchPapers("Details saved.")
+    }
+
+    private fun matchPapers(nothingFound: String) {
         work("Matching your papers…") {
             app.repository.linkVehicles()
             val saved = app.repository.autoSave()
             autoSavedIds = app.settings.autoSaved
-            message = if (saved.isEmpty()) "Details saved." else "Saved ${saved.size} papers that are clearly yours."
+            message = if (saved.isEmpty()) nothingFound else "Saved ${saved.size} papers that are clearly yours."
         }
     }
 
     fun changeAutoSave(on: Boolean) {
         autoSave = on
         app.settings.autoSave = on
+        if (on && profile.isSet) matchPapers("Nothing more to save right now.")
     }
 
     fun undoAutoSave() = work("Undoing…") {
@@ -262,6 +267,23 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     fun dismissAutoSaved() {
         app.settings.autoSaved = emptySet()
         autoSavedIds = emptySet()
+    }
+
+    /** Tells the user why papers are still waiting. */
+    fun autoSaveStatus(): String = when {
+        !autoSave -> "Automatic saving is off."
+        !profile.isSet -> "Nothing is saved for you yet. Add your name and vehicle number in Settings first."
+        else -> {
+            val reasons = recognized.groupingBy { question(it) }.eachCount()
+            val notes = listOfNotNull(
+                if (OwnerMatcher.needsFullName(profile.name)) "Add your first and last name in Settings. One name is not enough." else null,
+                if (profile.vehicles.isEmpty()) "Add your bike or car number in Settings to save vehicle papers." else null,
+                reasons[Ownership.NAME_NOT_FOUND]?.let { "Your name was not found on $it." },
+                reasons[Ownership.OTHER_VEHICLE]?.let { "$it have a different vehicle number." },
+                reasons[Ownership.NO_VEHICLE_NUMBER]?.let { "No vehicle number was readable on $it." },
+            )
+            if (notes.isEmpty()) "Automatic saving is working." else notes.joinToString(" ")
+        }
     }
 
     /** Why the app did not save this by itself. */

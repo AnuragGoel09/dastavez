@@ -61,7 +61,7 @@ fun FoundScreen(viewModel: MainViewModel) {
             if (viewModel.autoSaved.isNotEmpty()) item { AutoSavedPanel(viewModel) }
             if (groups.isNotEmpty()) item {
                 Text(
-                    if (viewModel.profile.isSet) "These were not clearly yours, so the app did not save them by itself."
+                    if (viewModel.profile.isSet) "These still need your answer."
                     else "Add your name and vehicle number in Settings, and clear matches will be saved for you.",
                     Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -164,6 +164,7 @@ private fun ScanPanel(viewModel: MainViewModel) {
             }
         }
         SwitchRow("Save my papers for me", "Only when your name or vehicle number is on them.", viewModel.autoSave, viewModel::changeAutoSave)
+        Text(viewModel.autoSaveStatus(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         SwitchRow("Watch for new files", "Tells you when a new document arrives.", viewModel.watching) {
             if (it) allowNotifications()
             viewModel.changeWatching(it)

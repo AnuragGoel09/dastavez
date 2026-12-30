@@ -71,13 +71,17 @@ class PhoneScanner(
         val current = list(root)
         val diff = ScanRules.diff(found.stamps().map { FileStamp(it.path, it.size, it.modified) }, current)
         val recognized = mutableListOf<FoundFileEntity>()
+        val saved = repository.autoSave().toMutableList() // Results of earlier, unfinished scans come first.
         diff.toRead.forEachIndexed { index, stamp ->
             coroutineContext.ensureActive()
             // Counts files finished in earlier runs too, so reopening the app does not restart the number.
             mutableProgress.value = ScanProgress(current.size - diff.toRead.size + index, current.size)
             try {
                 val result = examine(stamp)
-                if (result.status == FoundFileEntity.SUGGESTED) recognized += result
+                if (result.status == FoundFileEntity.SUGGESTED) {
+                    val document = repository.autoSave(result)
+                    if (document != null) saved += document else recognized += result
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
@@ -90,7 +94,7 @@ class PhoneScanner(
             found.forgetDuplicates(old.sha256) // A remaining copy is looked at again next time.
         }
         settings.lastScan = System.currentTimeMillis()
-        val saved = repository.autoSave()
+        saved += repository.autoSave() // A chassis number learned during this scan can settle earlier files.
         val hashes = saved.map { it.sha256 }.toSet()
         return ScanSummary(saved, recognized.filter { it.sha256 !in hashes })
     }

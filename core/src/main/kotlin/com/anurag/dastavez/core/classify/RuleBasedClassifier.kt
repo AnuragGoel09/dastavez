@@ -113,6 +113,9 @@ class RuleBasedClassifier : DocumentClassifier {
             ?: CategoryMatcher.reuseOrCreate(VehicleKind.UNKNOWN, input.existingCategories)
 
     companion object {
+        /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
+        const val VERSION = 3
+
         val vehicleTypes = setOf("PUC", "Insurance", "Service Bill", "Invoice", "RC")
         private val withExpiry = setOf("PUC", "Insurance", "RC", "Driving Licence", "Passport", "Health Insurance", "Rent Agreement")
         private fun word(pattern: String) = "(^| )($pattern)( |$)"

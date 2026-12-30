@@ -2,7 +2,7 @@
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.3)
+## What it does (0.3.1)
 
 - Bike and car checks: DL, RC, insurance and PUC, matched by registration number only
 - Packs for job applications, admission and renting, with missing papers shown and one-tap sharing

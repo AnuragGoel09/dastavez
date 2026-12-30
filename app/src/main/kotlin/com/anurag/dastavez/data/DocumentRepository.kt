@@ -18,6 +18,8 @@ import java.io.IOException
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A copied file waiting for the user to confirm its details. */
@@ -43,6 +45,11 @@ class DocumentRepository(
     private val aiOnly: ClassifierChain,
     private val settings: AppSettings,
 ) {
+    private val rules = RuleBasedClassifier()
+
+    /** A scan and the settings screen may both save. Taking turns stops them saving one paper twice. */
+    private val saving = Mutex()
+
     val documents: Flow<List<DocumentEntity>> = dao.observeAll()
     val waiting: Flow<List<FoundFileEntity>> = found.observeWaiting()
 
@@ -111,23 +118,40 @@ class DocumentRepository(
      * Checking again each time means a new name or vehicle number also works for older results.
      */
     suspend fun autoSave(): List<DocumentEntity> {
+        recheckUnsure()
+        if (!settings.autoSave || !settings.profile.isSet) return emptyList()
+        return found.withStatus(FoundFileEntity.SUGGESTED).mapNotNull { autoSave(it) }
+    }
+
+    /** Saves one file right away, so an interrupted scan keeps what it has done. Null when it is not clearly the user's. */
+    suspend fun autoSave(item: FoundFileEntity): DocumentEntity? = saving.withLock {
         val profile = settings.profile
-        if (!settings.autoSave || !profile.isSet) return emptyList()
-        val rules = RuleBasedClassifier()
-        val ids = mutableListOf<Long>()
-        for (item in found.suggested()) {
-            val match = rules.classify(input(item.text, item.name)) ?: continue
-            if (OwnerMatcher.check(match, item.text, profile) != Ownership.MINE) continue
-            try {
-                val draft = prepare(item)
-                ids += save(draft, match.title, match.category, match.type, match.expiry, match.vehicleNumber)
-            } catch (_: IOException) {
-                // Already saved, or the file is gone.
-            }
+        if (!settings.autoSave || !profile.isSet) return@withLock null
+        val match = rules.classify(input(item.text, item.name)) ?: return@withLock null
+        if (OwnerMatcher.check(match, item.text, profile) != Ownership.MINE) return@withLock null
+        try {
+            val draft = prepare(item)
+            val id = save(draft, match.title, match.category, match.type, match.expiry, match.vehicleNumber)
+            settings.autoSaved = settings.autoSaved + id
+            dao.findByHash(draft.file.sha256)
+        } catch (_: IOException) {
+            null // Already saved, or the file is gone.
         }
-        if (ids.isEmpty()) return emptyList()
-        settings.autoSaved = settings.autoSaved + ids
-        return dao.getAll().filter { it.id in ids }
+    }
+
+    /** Better rules may recognize files that an older version could not. */
+    private suspend fun recheckUnsure() {
+        if (settings.rulesVersion == RuleBasedClassifier.VERSION) return
+        for (item in found.withStatus(FoundFileEntity.UNSURE)) {
+            val match = rules.classify(input(item.text, item.name)) ?: continue
+            found.put(
+                item.copy(
+                    status = FoundFileEntity.SUGGESTED, title = match.title, category = match.category, type = match.type,
+                    vehicleNumber = match.vehicleNumber, expiryEpochDay = match.expiry?.toEpochDay(),
+                ),
+            )
+        }
+        settings.rulesVersion = RuleBasedClassifier.VERSION
     }
 
     suspend fun undoAutoSave() {

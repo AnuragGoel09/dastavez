@@ -107,8 +107,8 @@ interface FoundFileDao {
     @Query("UPDATE found_files SET status = 'SUGGESTED' WHERE sha256 = :hash AND status = 'SAVED' AND category != ''")
     suspend fun reopen(hash: String)
 
-    @Query("SELECT * FROM found_files WHERE status = 'SUGGESTED'")
-    suspend fun suggested(): List<FoundFileEntity>
+    @Query("SELECT * FROM found_files WHERE status = :status")
+    suspend fun withStatus(status: String): List<FoundFileEntity>
 
     @Query("DELETE FROM found_files WHERE path = :path")
     suspend fun delete(path: String)

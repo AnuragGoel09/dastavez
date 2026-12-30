@@ -35,12 +35,30 @@ object OwnerMatcher {
         return if (hasName(text, profile.name)) Ownership.MINE else Ownership.NAME_NOT_FOUND
     }
 
-    /** Every part of the name must appear close together, in any order. A single word is too weak to decide on. */
+    /** True when the name is too short to decide on, such as a first name alone. */
+    fun needsFullName(name: String): Boolean = nameParts(name).size < 2
+
+    /**
+     * The first and last name must appear close together, in any order. A middle name is optional, because
+     * papers often leave it out. One misread letter is forgiven, and so is a missing space.
+     */
     private fun hasName(text: String, name: String): Boolean {
-        val parts = words(name).filter { it.length > 1 }.toSet()
+        val parts = nameParts(name)
         if (parts.size < 2) return false
-        return words(text).windowed(parts.size + 1, partialWindows = true).any { it.containsAll(parts) }
+        val first = parts.first()
+        val last = parts.last()
+        val words = words(text)
+        if (words.any { it == first + last || it == last + first }) return true
+        return words.windowed(parts.size + 1, partialWindows = true).any { near ->
+            (first in near && near.any { same(it, last) }) || (last in near && near.any { same(it, first) })
+        }
     }
+
+    private fun nameParts(name: String) = words(name).filter { it.length > 1 }
+
+    /** Equal, or one letter wrong. Short names must match exactly. */
+    private fun same(a: String, b: String): Boolean =
+        a == b || (a.length == b.length && a.length >= 5 && a.indices.count { a[it] != b[it] } == 1)
 
     private fun words(value: String) = value.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
 }

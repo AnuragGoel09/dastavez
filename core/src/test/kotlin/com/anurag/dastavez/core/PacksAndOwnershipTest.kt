@@ -44,6 +44,20 @@ class PacksAndOwnershipTest {
         assertEquals(Ownership.NAME_NOT_FOUND, OwnerMatcher.check(classify(text), text, OwnerProfile("")))
     }
 
+    @Test fun nameMatchingIsForgivingButNotLoose() {
+        fun mine(text: String, name: String) =
+            OwnerMatcher.check(classify("Statement of marks"), text, OwnerProfile(name)) == Ownership.MINE
+        assertTrue(mine("Name of candidate SAMPLE PERSON", "Sample Middle Person"))
+        assertTrue(mine("Name: SAMPLE MIDDLE PERSON", "Sample Person"))
+        assertTrue(mine("Name: SAMP1E PERSON".replace('1', 'I'), "Sample Person"))
+        assertTrue(mine("Name: SAMPLEPERSON", "Sample Person"))
+        assertFalse(mine("Name: OTHER PERSON\nFather: SOMEONE PERSON", "Sample Person"))
+        assertFalse(mine("SAMPIE PERSAN", "Sample Person"))
+        assertFalse(mine("sample paper for each and every person", "Sample Person"))
+        assertTrue(OwnerMatcher.needsFullName("Sample"))
+        assertFalse(OwnerMatcher.needsFullName("Sample Person"))
+    }
+
     @Test fun vehicleNumbersAreChecked() {
         assertEquals(bike, Vehicle.of("Bike", "xx-00 ab 0001"))
         assertNull(Vehicle.of("Bike", "hello"))

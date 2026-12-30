@@ -40,6 +40,11 @@ class AppSettings(context: Context) {
         get() = preferences.getStringSet("autoSaved", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         set(value) = preferences.edit().putStringSet("autoSaved", value.map { it.toString() }.toSet()).apply()
 
+    /** The rules version that last looked at the files under "Not sure". */
+    var rulesVersion: Int
+        get() = preferences.getInt("rulesVersion", 0)
+        set(value) = preferences.edit().putInt("rulesVersion", value).apply()
+
     var lastScan: Long
         get() = preferences.getLong("lastScan", 0)
         set(value) = preferences.edit().putLong("lastScan", value).apply()
