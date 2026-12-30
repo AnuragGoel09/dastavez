@@ -81,6 +81,8 @@ class RuleBasedClassifier : DocumentClassifier {
 
     // Used when the text says nothing useful, for example a blurry scan named "RC.pdf".
     private val nameRules = listOf(
+        // In Karnataka, PUC is also the Pre-University Course (class 11 and 12).
+        Rule("Marksheet", Categories.EDUCATION, word("puc|pre university"), word("marks?|mark ?sheets?|results?|1st|2nd|ii?|first|second|year|college|board|sslc|1 ?puc|2 ?puc")),
         Rule("PUC", null, word("puc|pollution")),
         Rule("RC", null, word("rc|registration certificate"), isIdentity = true),
         Rule("Insurance", null, word("insurance"), word("bike|car|vehicle|scooter|two wheeler")),
@@ -156,7 +158,7 @@ class RuleBasedClassifier : DocumentClassifier {
 
     companion object {
         /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
-        const val VERSION = 7
+        const val VERSION = 8
 
         /** Cards that other papers often mention as accepted proof. */
         val idCards = setOf("Driving Licence", "Passport", "Voter ID", "PAN Card", "Aadhaar")

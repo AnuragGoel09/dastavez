@@ -32,7 +32,7 @@ object DocumentKinds {
         RENT_AGREEMENT, "Rent Receipt", "Bank Statement", "Form 16", "Income Tax Return", "Health Insurance", "Life Insurance", "Medical Record", "Ticket",
     )
 
-    private val class12 = Regex("senior (school|secondary)|higher secondary|intermediate|class[ :-]*(xii\\b|12)|\\b(12th|xiith|hsc)\\b", RegexOption.IGNORE_CASE)
+    private val class12 = Regex("(second|2nd|ii)( year)? (puc|pre-? ?university)|(puc|pre-? ?university)( course)? (second|2nd|ii)\\b|senior (school|secondary)|higher secondary|intermediate|class[ :-]*(xii\\b|12)|\\b(12th|xiith|hsc)\\b", RegexOption.IGNORE_CASE)
     private val class10 = Regex("secondary school|matriculation|high school exam|class[ :-]*(x\\b|10)|\\b(10th|xth|sslc)\\b", RegexOption.IGNORE_CASE)
 
     /** Tells school marksheets from college ones. Also improves documents saved by older versions. */

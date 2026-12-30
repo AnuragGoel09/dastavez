@@ -170,4 +170,12 @@ class FilesAndRulesTest {
         assertTrue(VehicleNames.appearsIn("HONDA MOTORCYCLE / CB350RS DLX", "CB350"))
         assertTrue(VehicleNames.appearsIn("HONDA MOTORCYCLE / CB350RS DLX", "Honda CB350RS"))
     }
+
+    @Test fun pucCanAlsoBeTheCollegeCourse() {
+        assertEquals("Education", classify("", "PUC marksheet.pdf")!!.category)
+        assertEquals("Class 12 Marksheet", classify("", "2nd PUC.pdf")!!.type)
+        assertEquals("Class 12 Marksheet", classify("Department of Pre-University Education, Statement of Marks, Second Year PUC")!!.type)
+        assertEquals("PUC", classify("", "PUC.pdf")!!.type)
+        assertEquals("PUC", classify("", "bike puc 2030.pdf")!!.type)
+    }
 }
