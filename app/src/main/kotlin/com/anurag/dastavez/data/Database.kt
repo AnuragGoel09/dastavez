@@ -131,6 +131,9 @@ interface FoundFileDao {
     @Query("DELETE FROM found_files WHERE sha256 = :hash AND status = 'DUPLICATE'")
     suspend fun forgetDuplicates(hash: String)
 
+    @Query("DELETE FROM found_files WHERE sha256 LIKE 'unreadable:%'")
+    suspend fun forgetUnreadable()
+
     @Query("DELETE FROM found_files WHERE status = 'IGNORED'")
     suspend fun forgetIgnored()
 }

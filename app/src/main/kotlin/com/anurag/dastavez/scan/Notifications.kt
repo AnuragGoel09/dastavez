@@ -192,7 +192,7 @@ object Notifications {
 
     private fun DocumentEntity.isRenewalOf(old: DocumentEntity) =
         id != old.id && type.isNotBlank() && type == old.type && category == old.category && vehicleNumber == old.vehicleNumber &&
-            (expiryEpochDay ?: 0) > (old.expiryEpochDay ?: 0)
+            (expiryEpochDay ?: 0L) > (old.expiryEpochDay ?: 0L)
 
     // Building blocks
 

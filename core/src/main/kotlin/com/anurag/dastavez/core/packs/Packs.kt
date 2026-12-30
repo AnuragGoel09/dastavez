@@ -54,7 +54,7 @@ object Packs {
             .sortedWith(
                 compareBy<PackDocument> { it.expiryEpochDay != null && it.expiryEpochDay < today }
                     .thenBy { slot.types.indexOf(it.type) }
-                    .thenByDescending { it.expiryEpochDay ?: 0 }
+                    .thenByDescending { it.expiryEpochDay ?: 0L }
                     .thenByDescending { it.addedAt },
             ).firstOrNull()
         val left = best?.expiryEpochDay?.minus(today)

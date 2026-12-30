@@ -117,6 +117,16 @@ class PacksAndOwnershipTest {
         assertFalse(fill(bike, doc(2, "PUC", bike.number, 500)).last().expiresSoon)
     }
 
+    /** Crashed the home screen in version 0.4. */
+    @Test fun papersWithAndWithoutExpiryCanBeCompared() {
+        val slots = fill(
+            bike, doc(1, "Insurance", bike.number, expiry = null), doc(2, "Insurance", bike.number, expiry = 400),
+            doc(3, "Insurance", bike.number, expiry = null), doc(4, "PUC", bike.number, expiry = 50), doc(5, "PUC", bike.number),
+        )
+        assertEquals(2L, slots[2].document?.id)
+        assertEquals(5L, slots[3].document?.id)
+    }
+
     @Test fun likelyFilesAreReadFirst() {
         val old = FileStamp("/a/my_RC.pdf", 1, 1); val new = FileStamp("/a/menu.pdf", 1, 9)
         assertEquals(listOf(old, new), ScanRules.diff(emptyList(), listOf(new, old)).toRead)

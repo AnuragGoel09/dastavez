@@ -69,6 +69,13 @@ class CrashGuard(private val context: Context) {
 
     fun badFileHandled() { badFile = null }
 
+    /** Version 0.4.4 blamed files for crashes they did not cause. True once, so those files get another chance. */
+    fun takeSecondChance(): Boolean {
+        if (preferences.getBoolean(SECOND_CHANCE, false)) return false
+        preferences.edit().putBoolean(SECOND_CHANCE, true).remove(SKIPPED).apply()
+        return true
+    }
+
     /** Marks risky work. The mark is written at once, because the app may die in the very next moment. */
     fun begin(work: Work, detail: String = "") {
         preferences.edit().putString(WORK, work.name).putString(DETAIL, detail).commit()
@@ -83,6 +90,8 @@ class CrashGuard(private val context: Context) {
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
                 javaCrash.writeText(error.stackTraceToString().take(12_000))
+                // The scan catches its own errors, so this one came from somewhere else. The file being read is innocent.
+                preferences.edit().remove(WORK).remove(DETAIL).commit()
             } catch (_: Exception) {
                 // Reporting must never hide the original problem.
             }
@@ -144,5 +153,6 @@ class CrashGuard(private val context: Context) {
         const val PAUSED = "paused"
         const val SKIPPED = "skipped"
         const val OPENINGS = "openings"
+        const val SECOND_CHANCE = "second-chance"
     }
 }

@@ -110,6 +110,7 @@ class PhoneScanner(
 
     /** The app died while reading this file, so it is not opened again unless it changes. */
     private suspend fun skipBadFile() {
+        if (guard.takeSecondChance()) found.forgetUnreadable()
         val path = guard.badFile ?: return
         val file = File(path)
         if (file.exists()) {
