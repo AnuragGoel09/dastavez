@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.anurag.dastavez.R
+import com.anurag.dastavez.core.classify.VehicleIds
 import com.anurag.dastavez.core.stacks.Stack
 import com.anurag.dastavez.data.DocumentEntity
 import java.time.LocalDate
@@ -191,7 +192,7 @@ fun NumberPlate(number: String, height: Dp = 34.dp) {
         Box(Modifier.width(height * 0.5f).fillMaxHeight().background(PlateBlue))
         Box(Modifier.fillMaxHeight().padding(horizontal = height * 0.34f), contentAlignment = Alignment.Center) {
             Text(
-                plateText(number), color = Ink, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, maxLines = 1,
+                if (VehicleIds.isChassis(number)) "NEW" else plateText(number), color = Ink, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, maxLines = 1,
                 style = MaterialTheme.typography.titleLarge.copy(fontSize = (height.value * 0.5f).sp),
             )
         }
@@ -199,7 +200,7 @@ fun NumberPlate(number: String, height: Dp = 34.dp) {
 }
 
 /** "XX00AB0000" becomes "XX 00 AB 0000". */
-fun plateText(number: String): String = Regex("(?<=[A-Z])(?=[0-9])|(?<=[0-9])(?=[A-Z])").replace(number, " ")
+fun plateText(number: String): String = if (VehicleIds.isChassis(number)) number else Regex("(?<=[A-Z])(?=[0-9])|(?<=[0-9])(?=[A-Z])").replace(number, " ")
 
 fun stackLabel(stack: Stack): String = listOfNotNull(
     if (stack.copies.isEmpty()) null else "${stack.copies.size + 1} copies",

@@ -137,4 +137,37 @@ class FilesAndRulesTest {
         check("Indian Union Driving Licence XX00 00000000000", "Identity", "Driving Licence")
         check("Driving License Validity (NT) 01-01-2040", "Identity", "Driving Licence")
     }
+
+    private val policy = """
+        Certificate of Insurance cum Policy Schedule, Two Wheeler Package Policy
+        Previous policy: Jan 15, 2029 to Jan 14, 2030
+        Period of Insurance - Own Damage Jan 15, 2030 to Jan 14, 2031
+        Period of Insurance - Third Party Jan 15, 2030 14:26 to
+        Midnight of Jan 14, 2035
+        From Jan 15, 2031 To Jan 14, 2032
+        Make HONDA MOTORCYCLE Model CB350RS DLX Engine No. Chassis No.
+        The insured holds a valid Pollution Under Control (PUC) Certificate and a driving license.
+    """
+
+    @Test fun aPolicyThatMentionsPollutionIsStillInsurance() {
+        check(policy, "Bike", "Insurance")
+        check("Pollution Under Control Certificate\nEmission test, Two Wheeler", "Bike", "PUC")
+    }
+
+    @Test fun insuranceEndsWithItsFirstCover() {
+        fun end(text: String) = ExpiryExtractor.endOfPeriod(text)?.toString()
+        assertEquals("2031-01-14", classify(policy)!!.expiry.toString())
+        assertEquals("2031-01-14", end("15/01/2030 00:00 hrs to 14/01/2031 23:59 hrs"))
+        assertEquals("2031-01-14", end("From 15-Jan-2030 to midnight of 14-Jan-2031"))
+        assertEquals("2031-01-14", end("15 January 2030 till 14 January 2031"))
+        assertEquals(null, end("Issued on 15/01/2030"))
+    }
+
+    @Test fun aNewBikeCanBeAddedByItsChassisNumber() {
+        val vin = "ABCDE12345FGH6789"
+        assertEquals(vin, Vehicle.of("Bike", vin)?.number)
+        assertEquals(null, Vehicle.of("Bike", "NEW"))
+        assertTrue(VehicleNames.appearsIn("HONDA MOTORCYCLE / CB350RS DLX", "CB350"))
+        assertTrue(VehicleNames.appearsIn("HONDA MOTORCYCLE / CB350RS DLX", "Honda CB350RS"))
+    }
 }

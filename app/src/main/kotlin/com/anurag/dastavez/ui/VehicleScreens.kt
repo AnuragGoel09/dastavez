@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anurag.dastavez.core.classify.Vehicle
+import com.anurag.dastavez.core.classify.VehicleIds
 import com.anurag.dastavez.core.classify.VehicleKind
 import com.anurag.dastavez.core.packs.FilledSlot
 import com.anurag.dastavez.core.packs.Packs
@@ -184,7 +185,7 @@ fun VehicleDetailsScreen(viewModel: MainViewModel, screen: Screen.VehicleDetails
             item { SectionTitle("Details") }
             item {
                 val rows = listOf(
-                    "Name" to vehicle.name, "Type" to vehicle.kind, "Number" to plateText(vehicle.number), "Owner" to viewModel.profile.name,
+                    "Name" to vehicle.name, "Type" to vehicle.kind, (if (VehicleIds.isChassis(vehicle.number)) "Chassis" else "Number") to plateText(vehicle.number), "Owner" to viewModel.profile.name,
                 ).filter { it.second.isNotBlank() }
                 SoftCard(Modifier.fillMaxWidth()) {
                     rows.forEachIndexed { index, (name, value) ->
@@ -297,12 +298,12 @@ fun VehicleNameField(kind: String, name: String, onChange: (String) -> Unit) {
 @Composable
 fun PlateField(number: String, taken: Boolean, onChange: (String) -> Unit) {
     // Complains only once the number is long enough to be finished.
-    val wrong = number.count { it.isLetterOrDigit() } >= 9 && Vehicle.of(VehicleKind.BIKE, number) == null
+    val wrong = number.count { it.isLetterOrDigit() } in 9..11 && Vehicle.of(VehicleKind.BIKE, number) == null
     OutlinedTextField(
-        number, { onChange(it.take(16)) }, Modifier.fillMaxWidth(), label = { Text("Number on the plate") }, singleLine = true,
+        number, { onChange(it.take(20)) }, Modifier.fillMaxWidth(), label = { Text("Number on the plate") }, singleLine = true,
         placeholder = { Text("XX 00 AB 0000") }, isError = wrong || taken, shape = MaterialTheme.shapes.medium,
         supportingText = {
-            Text(if (taken) "You already added this number." else if (wrong) "Check the number. It should match the plate." else "Used to match its papers")
+            Text(if (taken) "You already added this number." else if (wrong) "Check the number. It should match the plate." else "New and no plate yet? Enter the 17-character chassis number.")
         },
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
     )

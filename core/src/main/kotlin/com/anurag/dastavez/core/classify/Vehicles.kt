@@ -39,6 +39,9 @@ object VehicleIds {
         Regex("""\b([A-Z]{2}[ -]?\d{1,2}[ -]?[A-Z]{1,3}[ -]?\d{4}|\d{2}[ -]?BH[ -]?\d{4}[ -]?[A-Z]{1,2})\b""")
     private val chassis = Regex("""\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-HJ-NPR-Z0-9]{17}\b""")
 
+    /** A new bike has no plate for some weeks, only a chassis number. */
+    fun isChassis(id: String): Boolean = chassis.matches(id)
+
     fun registration(text: String): String? =
         registration.find(text.uppercase())?.value?.filter { it.isLetterOrDigit() }
 
@@ -84,7 +87,9 @@ object VehicleNames {
         val paper = text.lowercase().replace(bankCode, " ")
         // In this order and next to each other: "Classic 350", "CLASSIC-350" and "Classic350", but not "350 for a classic".
         val together = model.joinToString("[^a-z0-9]{0,3}") { Regex.escape(it) }
-        if (!Regex("(?<![a-z0-9])$together(?![a-z0-9])").containsMatchIn(paper)) return false
+        // "CB350" also stands for "CB350RS", but "Classic 350" is not "Classic 3500".
+        val end = if (model.last().first().isDigit()) "(?!\\d|[a-z]{4})" else "(?![a-z0-9])"
+        if (!Regex("(?<![a-z0-9])$together$end").containsMatchIn(paper)) return false
         val makerSeen = maker.isNotEmpty() && maker.all { Regex("(?<![a-z])$it(?![a-z])").containsMatchIn(paper) }
         return when {
             model.sumOf { it.length } < 5 -> makerSeen // "City" or "R15" can mean other things.

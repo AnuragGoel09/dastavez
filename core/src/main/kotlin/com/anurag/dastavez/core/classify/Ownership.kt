@@ -7,11 +7,11 @@ data class Vehicle(val kind: String, val number: String, val name: String = "") 
     fun toLine(): String = "$kind|$number|$name"
 
     companion object {
-        /** Null when the number does not look like an Indian registration number. */
+        /** Null when this is neither an Indian registration number nor a chassis number. */
         fun of(kind: String, number: String, name: String = ""): Vehicle? {
             val clean = number.uppercase().filter { it.isLetterOrDigit() }
             val cleanName = name.replace(Regex("[|\\s]+"), " ").trim()
-            return if (VehicleIds.registration(clean) == clean) Vehicle(kind, clean, cleanName) else null
+            return if (VehicleIds.registration(clean) == clean || VehicleIds.isChassis(clean)) Vehicle(kind, clean, cleanName) else null
         }
 
         /** Older versions saved no name. */

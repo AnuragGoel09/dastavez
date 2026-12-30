@@ -40,9 +40,10 @@ class RuleBasedClassifier : DocumentClassifier {
         Rule("Ticket", Categories.TRAVEL, "\\bpnr\\b|boarding pass|e-?ticket|electronic reservation slip", "passenger|berth|coach|boarding|\\bseat\\b"),
         // Forms and receipts list other papers as accepted proof, so they are checked before those papers.
         Rule("Passport Receipt", Categories.IDENTITY, "passport", "passport seva|application (ref|receipt)|appointment|\\barn\\b|acknowledge?ment|receipt", "application|appointment|receipt", isIdentity = true),
-        Rule("PUC", null, "pollution under control"),
         // "Registration number" alone is not enough here: many papers that are not about vehicles have one.
         Rule("Insurance", null, "insur", "policy", "chassis|engine (no|number)|motor insurance|vehicle insurance|two[ -]?wheeler|private car|own damage|third party (liability|premium)"),
+        // Insurance policies and service bills also mention this certificate, so it must be the title or come with test results.
+        Rule("PUC", null, "pollution under control", "\\A[\\s\\S]{0,600}pollution under control|emission|\\bhc\\b|smoke|\\bpucc\\b|carbon monoxide|puc(c)? ?(no|number|code)|certificate (no|number|sl)|\\bco\\b"),
         Rule("Service Bill", null, "job ?card|service (invoice|bill|history)|labou?r charges", "vehicle|chassis|odometer|\\bkms?\\b"),
         Rule("Invoice", null, "invoice|bill of sale|cash memo|quotation", "chassis|engine no|frame no|ex[ -]?showroom|vehicle"),
         Rule("RC", null, "registration certificate|certificate of registration", "chassis|engine|vehicle|maker", isIdentity = true),
@@ -128,12 +129,18 @@ class RuleBasedClassifier : DocumentClassifier {
             title = if (isVehicle) "$category $refined" else refined,
             category = category,
             type = refined,
-            expiry = if (rule.type in withExpiry) ExpiryExtractor.find(input.text) else null,
+            expiry = expiryOf(rule.type, input.text),
             vehicleNumber = if (isVehicle) own?.number ?: VehicleIds.registration(input.text) else null,
             isIdentity = rule.isIdentity,
             source = source,
             byVehicleName = byName != null,
         )
+    }
+
+    private fun expiryOf(type: String, text: String): LocalDate? = when (type) {
+        "Insurance", "Health Insurance" -> ExpiryExtractor.endOfPeriod(text) ?: ExpiryExtractor.find(text)
+        in withExpiry -> ExpiryExtractor.find(text)
+        else -> null
     }
 
     private fun readableName(input: ClassificationInput) =
@@ -149,7 +156,7 @@ class RuleBasedClassifier : DocumentClassifier {
 
     companion object {
         /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
-        const val VERSION = 6
+        const val VERSION = 7
 
         /** Cards that other papers often mention as accepted proof. */
         val idCards = setOf("Driving Licence", "Passport", "Voter ID", "PAN Card", "Aadhaar")
@@ -175,6 +182,35 @@ object ExpiryExtractor {
         val dates = numeric.findAll(text).mapNotNull { date(it, it.groupValues[2].toInt()) } +
             named.findAll(text).mapNotNull { date(it, months.indexOf(it.groupValues[2].lowercase()) + 1) }
         return dates.maxOrNull()
+    }
+
+    private const val DAY = "(?:\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{4}|\\d{1,2}[-/. ]?[a-z]{3,9}[-/., ]{1,2}\\d{4}|[a-z]{3,9}\\.? \\d{1,2},? ?\\d{4})"
+    private const val TIME = "(?:\\(?\\d{1,2}[:.]\\d{2}(?:[:.]\\d{2})?\\)?\\s*(?:hrs?\\.?|hours|am|pm)?)?"
+    private val period = Regex("($DAY)[\\s,]*$TIME\\s*(?:to|till|until|up ?to|-|–)\\s*(?:the )?(?:midnight (?:of|on) )?$TIME\\s*(?:on |of )?($DAY)", RegexOption.IGNORE_CASE)
+
+    /**
+     * Policies say "15 Jan 2030 to 14 Jan 2031" instead of "valid till". One policy can hold several covers and also name
+     * the previous policy, so the period that starts on the most frequent, latest day counts. The first cover to end decides,
+     * because a reminder that is early does no harm.
+     */
+    fun endOfPeriod(text: String): LocalDate? {
+        val periods = period.findAll(text).mapNotNull { match ->
+            val start = day(match.groupValues[1])
+            val end = day(match.groupValues[2])
+            if (start != null && end != null && end > start.plusDays(27)) start to end else null
+        }.groupBy({ it.first }, { it.second })
+        return periods.entries.maxWithOrNull(compareBy({ it.value.size }, { it.key }))?.value?.min()
+    }
+
+    private fun day(text: String): LocalDate? {
+        val numbers = Regex("\\d+").findAll(text).map { it.value.toInt() }.toList()
+        val name = Regex("[a-z]{3}", RegexOption.IGNORE_CASE).find(text)?.value?.lowercase()
+        val month = if (name != null) months.indexOf(name) + 1 else numbers.getOrNull(1) ?: return null
+        return try {
+            LocalDate.of(numbers.last(), month, numbers.first())
+        } catch (_: DateTimeException) {
+            null
+        }
     }
 
     private fun date(match: MatchResult, month: Int): LocalDate? = try {

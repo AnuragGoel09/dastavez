@@ -4,7 +4,7 @@ Called Dastavez until 0.4.5. The code, package and key keep that name, so update
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.5.2)
+## What it does (0.5.3)
 
 - First steps for a new user: name, vehicles, find papers. A welcome-back screen behind the fingerprint prompt
 - Vehicles tab: every bike and car with its details, expiry dates and papers. Add, edit or remove them there

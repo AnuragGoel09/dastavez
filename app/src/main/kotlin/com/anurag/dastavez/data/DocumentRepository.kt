@@ -154,7 +154,7 @@ class DocumentRepository(
      */
     suspend fun autoSave(onProgress: (Int, Int) -> Unit = { _, _ -> }): List<DocumentEntity> {
         recheckWaiting(onProgress)
-        recheckSavedIdCards()
+        recheckSaved()
         if (!settings.autoSave || !settings.profile.isSet) return emptyList()
         return found.pathsWithStatus(FoundFileEntity.SUGGESTED).mapNotNull { path -> found.find(path)?.let { autoSave(it) } }
     }
@@ -223,15 +223,23 @@ class DocumentRepository(
     }
 
     /**
-     * Older rules took tickets and forms for ID cards. Once per rule version, those are filed where they belong.
+     * Older rules took tickets and forms for ID cards, and some policies for a PUC. They also missed when a policy ends.
+     * Once per rule version, those are put right.
      * A paper that the user renamed is left alone, and so is one that the rules no longer know.
      */
-    private suspend fun recheckSavedIdCards() {
+    private suspend fun recheckSaved() {
         if (settings.savedCheckedWith == RuleBasedClassifier.VERSION) return
         for (document in dao.getAll()) {
-            if (document.type !in RuleBasedClassifier.idCards || document.title != document.type) continue
+            val noExpiry = document.type == "Insurance" && document.expiryEpochDay == null
+            val untouched = document.title == document.type || document.title == "${document.category} ${document.type}"
+            val mayBeWrong = untouched && (document.type in RuleBasedClassifier.idCards || document.type == "PUC")
+            if (!noExpiry && !mayBeWrong) continue
             val now = rules.classify(input(document.text, document.title)) ?: continue
-            if (now.type == document.type) continue
+            if (now.type == document.type) {
+                if (noExpiry && now.expiry != null) dao.update(document.copy(expiryEpochDay = now.expiry?.toEpochDay()))
+                continue
+            }
+            if (!mayBeWrong) continue
             learned = null
             dao.update(document.copy(title = now.title, category = now.category, type = now.type, expiryEpochDay = now.expiry?.toEpochDay()))
         }
