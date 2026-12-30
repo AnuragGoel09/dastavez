@@ -1,6 +1,8 @@
 package com.anurag.dastavez.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
@@ -63,6 +65,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.anurag.dastavez.core.classify.Classification
+import com.anurag.dastavez.core.classify.DocumentKinds
+import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.data.DocumentDraft
 import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.FileTypes
@@ -80,10 +84,12 @@ fun ReviewScreen(viewModel: MainViewModel, draft: DocumentDraft) {
         ScreenHeader("Check the details", onBack = viewModel::discardDraft)
         DetailsForm(
             formKey = draft,
-            title = suggestion?.title ?: draft.file.originalName.substringBeforeLast('.'),
-            category = suggestion?.category.orEmpty(),
+            title = suggestion?.title ?: viewModel.wantedType ?: draft.file.originalName.substringBeforeLast('.'),
+            category = suggestion?.category ?: viewModel.wantedCategory.orEmpty(),
+            type = suggestion?.type ?: viewModel.wantedType.orEmpty(),
             expiry = suggestion?.expiry,
-            categories = viewModel.categories,
+            vehicleNumber = suggestion?.vehicleNumber,
+            viewModel = viewModel,
             onSave = viewModel::saveDraft,
         ) {
             Text(draft.file.originalName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -115,10 +121,14 @@ fun EditScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Scree
             formKey = document.id,
             title = document.title,
             category = document.category,
+            type = viewModel.kindOf(document),
             expiry = document.expiryEpochDay?.let(LocalDate::ofEpochDay),
-            categories = viewModel.categories,
-            onSave = { title, category, expiry ->
-                val changed = document.copy(title = title, category = category, expiryEpochDay = expiry?.toEpochDay())
+            vehicleNumber = document.vehicleNumber,
+            viewModel = viewModel,
+            onSave = { title, category, type, expiry, number ->
+                val changed = document.copy(
+                    title = title, category = category, type = type, expiryEpochDay = expiry?.toEpochDay(), vehicleNumber = number,
+                )
                 viewModel.update(changed) { viewModel.screen = back }
             },
         )
@@ -130,11 +140,18 @@ private fun DetailsForm(
     formKey: Any,
     title: String,
     category: String,
+    type: String,
     expiry: LocalDate?,
-    categories: List<String>,
-    onSave: (String, String, LocalDate?) -> Unit,
+    vehicleNumber: String?,
+    viewModel: MainViewModel,
+    onSave: (String, String, String, LocalDate?, String?) -> Unit,
     intro: @Composable () -> Unit = {},
 ) {
+    val categories = viewModel.categories
+    var typeText by remember(formKey) { mutableStateOf(type) }
+    var number by remember(formKey) { mutableStateOf(vehicleNumber) }
+    val vehicles = viewModel.profile.vehicles
+    val isVehicle = typeText in RuleBasedClassifier.vehicleTypes
     var titleText by remember(formKey) { mutableStateOf(title) }
     var categoryText by remember(formKey) { mutableStateOf(category) }
     var expiryText by remember(formKey) { mutableStateOf(expiry?.toString().orEmpty()) }
@@ -149,6 +166,26 @@ private fun DetailsForm(
     ) {
         intro()
         OutlinedTextField(titleText, { titleText = it }, Modifier.fillMaxWidth(), label = { Text("Title") }, singleLine = true)
+        Text("What is it?", style = MaterialTheme.typography.titleMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val choices = if (typeText.isBlank()) DocumentKinds.choices else (listOf(typeText) + DocumentKinds.choices).distinct()
+            items(choices) { name -> FilterChip(typeText == name, { typeText = if (typeText == name) "" else name }, { Text(name) }) }
+        }
+        if (isVehicle && vehicles.isNotEmpty()) {
+            Text("Which vehicle?", style = MaterialTheme.typography.titleMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(vehicles) { vehicle ->
+                    FilterChip(
+                        selected = number == vehicle.number,
+                        onClick = { number = vehicle.number; categoryText = vehicle.kind },
+                        label = { Text("${vehicle.kind} ${plateText(vehicle.number)}") },
+                    )
+                }
+            }
+            if (vehicles.none { it.number == number }) {
+                Text("Choose one, or it will not appear in a bike or car check.", color = MaterialTheme.colorScheme.error)
+            }
+        }
         OutlinedTextField(
             value = categoryText,
             onValueChange = { categoryText = it },
@@ -171,7 +208,7 @@ private fun DetailsForm(
             singleLine = true,
         )
         Button(
-            onClick = { onSave(titleText.trim(), known ?: categoryText.trim(), expiryDate) },
+            onClick = { onSave(titleText.trim(), known ?: categoryText.trim(), typeText, expiryDate, if (isVehicle) number else null) },
             enabled = titleText.isNotBlank() && categoryText.isNotBlank() && expiryValid,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Save") }
@@ -183,70 +220,27 @@ fun ViewerScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Scr
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
-    var zoomed by remember { mutableStateOf<Int?>(null) }
-    val hasPages = FileTypes.hasPages(document.storedName.substringAfterLast('.'))
-    // Null while loading, 0 when the pages cannot be shown.
-    val pages by produceState<Int?>(if (hasPages) null else 0, document.id) {
-        if (hasPages) value = try { viewModel.pageCount(document) } catch (_: IOException) { 0 }
-    }
-
-    fun send(view: Boolean) {
-        scope.launch {
-            try {
-                val uri = viewModel.shareUri(document)
-                val intent = if (view) Intent(Intent.ACTION_VIEW).setDataAndType(uri, document.mimeType)
-                else Intent(Intent.ACTION_SEND).setType(document.mimeType).putExtra(Intent.EXTRA_STREAM, uri)
-                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                context.startActivity(if (view) intent else Intent.createChooser(intent, "Share document"))
-            } catch (_: ActivityNotFoundException) {
-                viewModel.showMessage("No app on this phone can open this file.")
-            } catch (_: IOException) {
-                viewModel.showMessage("Could not open the document.")
-            }
-        }
-    }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(document.title, onBack = { viewModel.screen = screen.from }) {
-            IconButton(onClick = { send(view = false) }) { Icon(Icons.Outlined.Share, "Share") }
+            IconButton(onClick = { scope.launch { shareDocuments(context, viewModel, listOf(document)) } }) { Icon(Icons.Outlined.Share, "Share") }
             IconButton(onClick = { viewModel.screen = Screen.Edit(document.id, screen.from) }) { Icon(Icons.Outlined.Edit, "Edit details") }
             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete") }
         }
-        LazyColumn(
-            Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CategoryIcon(document.category, 32.dp)
-                    Text(
-                        listOfNotNull(document.category, document.expiryEpochDay?.let(::expiryLabel)).joinToString(" · "),
-                        color = if (expiresSoon(document)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            items(pages ?: 0) { index ->
-                val bitmap by produceState<Bitmap?>(null, document.id, index) {
-                    value = try { viewModel.page(document, index) } catch (_: IOException) { null }
-                }
-                bitmap?.let {
-                    Image(
-                        it.asImageBitmap(), "Page ${index + 1}. Tap to zoom.",
-                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { zoomed = index },
-                        contentScale = ContentScale.FillWidth,
-                    )
-                } ?: Text("Loading page ${index + 1}…", Modifier.padding(48.dp))
-            }
-            if (pages == 0) item {
-                Panel {
-                    Text(if (hasPages) "This file cannot be shown here. It may be password protected." else "Text in this file", style = MaterialTheme.typography.titleMedium)
-                    Button(onClick = { send(view = true) }) { Text("Open in another app") }
-                    if (document.text.isNotBlank()) SelectionContainer { Text(document.text.take(10_000)) }
-                }
-            }
+            CategoryIcon(document.category, 32.dp)
+            Text(
+                listOfNotNull(
+                    document.category, viewModel.factsOf(document).ifBlank { null }, document.expiryEpochDay?.let(::expiryLabel),
+                ).joinToString(" · "),
+                color = if (expiresSoon(document)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        DocumentPages(viewModel, document, Modifier.fillMaxSize())
     }
-    zoomed?.let { index -> ZoomedPage(viewModel, document, index) { zoomed = null } }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -255,6 +249,69 @@ fun ViewerScreen(viewModel: MainViewModel, document: DocumentEntity, screen: Scr
             confirmButton = { TextButton(onClick = { viewModel.delete(document, screen.from) }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Every page of a document. Tap a page to zoom. */
+@Composable
+fun DocumentPages(viewModel: MainViewModel, document: DocumentEntity, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var zoomed by remember(document.id) { mutableStateOf<Int?>(null) }
+    val hasPages = FileTypes.hasPages(document.storedName.substringAfterLast('.'))
+    // Null while loading, 0 when the pages cannot be shown.
+    val pages by produceState<Int?>(null, document.id) {
+        value = if (!hasPages) 0 else try { viewModel.pageCount(document) } catch (_: IOException) { 0 }
+    }
+    LazyColumn(modifier, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(pages ?: 0) { index ->
+            val bitmap by produceState<Bitmap?>(null, document.id, index) {
+                value = try { viewModel.page(document, index) } catch (_: IOException) { null }
+            }
+            bitmap?.let {
+                Image(
+                    it.asImageBitmap(), "Page ${index + 1}. Tap to zoom.",
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { zoomed = index },
+                    contentScale = ContentScale.FillWidth,
+                )
+            } ?: Text("Loading page ${index + 1}…", Modifier.padding(48.dp))
+        }
+        if (pages == 0) item {
+            Panel {
+                Text(if (hasPages) "This file cannot be shown here. It may be password protected." else "Text in this file", style = MaterialTheme.typography.titleMedium)
+                Button(onClick = { scope.launch { openDocument(context, viewModel, document) } }) { Text("Open in another app") }
+                if (document.text.isNotBlank()) SelectionContainer { Text(document.text.take(10_000)) }
+            }
+        }
+    }
+    zoomed?.let { index -> ZoomedPage(viewModel, document, index) { zoomed = null } }
+}
+
+private suspend fun openDocument(context: Context, viewModel: MainViewModel, document: DocumentEntity) {
+    try {
+        val uri = viewModel.shareUris(listOf(document)).first()
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW).setDataAndType(uri, document.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+    } catch (_: ActivityNotFoundException) {
+        viewModel.showMessage("No app on this phone can open this file.")
+    } catch (_: IOException) {
+        viewModel.showMessage("Could not open the document.")
+    }
+}
+
+suspend fun shareDocuments(context: Context, viewModel: MainViewModel, documents: List<DocumentEntity>) {
+    try {
+        val uris = viewModel.shareUris(documents)
+        val type = documents.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"
+        val intent = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        // The clip gives the receiving app access to every file.
+        intent.clipData = ClipData.newRawUri("", uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        intent.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(Intent.createChooser(intent, "Share"))
+    } catch (_: IOException) {
+        viewModel.showMessage("Could not share the documents.")
     }
 }
 

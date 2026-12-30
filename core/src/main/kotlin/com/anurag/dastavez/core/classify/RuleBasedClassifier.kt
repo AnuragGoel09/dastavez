@@ -51,6 +51,7 @@ class RuleBasedClassifier : DocumentClassifier {
         Rule("Bank Statement", Categories.FINANCE, "statement of account|account statement|bank statement"),
         Rule("Marksheet", Categories.EDUCATION, "mark ?sheet|statement of marks|grade (card|sheet)|marks statement"),
         Rule("Degree Certificate", Categories.EDUCATION, "university|institute|college", "degree of|bachelor of|master of", "conferred|awarded|hereby|certif"),
+        Rule("Question Paper", Categories.EDUCATION, "question paper|time allowed|(attempt|answer) (any|all)", "marks|section|questions"),
         Rule("Admit Card", Categories.EDUCATION, "admit card|hall ticket"),
         Rule("Driving Licence", Categories.IDENTITY, "driving licen[cs]e", isIdentity = true),
         Rule("Passport", Categories.IDENTITY, "republic of india", "passport", isIdentity = true),
@@ -75,7 +76,7 @@ class RuleBasedClassifier : DocumentClassifier {
         Rule("Aadhaar", Categories.IDENTITY, word("aa?dha+r( card)?"), isIdentity = true),
         Rule("PAN Card", Categories.IDENTITY, word("pan( card)?|pancard"), isIdentity = true),
         Rule("Passport", Categories.IDENTITY, word("passport"), isIdentity = true),
-        Rule("Marksheet", Categories.EDUCATION, word("mark ?sheets?")),
+        Rule("Marksheet", Categories.EDUCATION, word("mark ?sheets?|(10|12)th( mark ?sheet)?")),
         Rule("Degree Certificate", Categories.EDUCATION, word("degree|diploma")),
         Rule("Rent Agreement", Categories.HOUSE, word("rent(al)?( agreement)?|lease")),
         Rule("Resume", Categories.WORK, word("resume|cv")),
@@ -89,13 +90,15 @@ class RuleBasedClassifier : DocumentClassifier {
             ?: nameRules.firstOrNull { it.matches(name) }
             ?: return null
         val isVehicle = rule.category == null
-        val category = rule.category ?: vehicleCategory(input, name)
+        val own = if (isVehicle) input.ownVehicles.entries.firstOrNull { VehicleIds.appearsIn(input.text, it.key) }?.value else null
+        val category = rule.category ?: own?.kind ?: vehicleCategory(input, name)
+        val type = DocumentKinds.refine(rule.type, input.text + " " + name)
         return Classification(
-            title = if (isVehicle) "$category ${rule.type}" else rule.type,
+            title = if (isVehicle) "$category $type" else type,
             category = category,
-            type = rule.type,
+            type = type,
             expiry = if (rule.type in withExpiry) ExpiryExtractor.find(input.text) else null,
-            vehicleNumber = if (isVehicle) VehicleIds.registration(input.text) else null,
+            vehicleNumber = if (isVehicle) own?.number ?: VehicleIds.registration(input.text) else null,
             isIdentity = rule.isIdentity,
             source = Classification.Source.RULES,
         )

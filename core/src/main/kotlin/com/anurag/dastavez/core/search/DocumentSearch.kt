@@ -24,21 +24,29 @@ class LocalSearch : DocumentSearch {
     fun rank(query: String, documents: List<SearchableDocument>): List<Long> {
         val words = tokenize(query).filterNot { it in stopWords }
         if (words.isEmpty()) return emptyList()
-        val groups = words.map { word -> synonyms.filter { word in it }.flatten().toSet() + word }
-        return documents.map { it.id to score(it, groups) }
+        val exact = rank(words, documents, typos = false)
+        return exact.ifEmpty { rank(words, documents, typos = true) }
+    }
+
+    private fun rank(words: List<String>, documents: List<SearchableDocument>, typos: Boolean): List<Long> {
+        val groups = words.map { word ->
+            val known = synonyms.filter { group -> group.any { it == word || (typos && similar(it, word)) } }.flatten()
+            known.toSet() + word
+        }
+        return documents.map { it.id to score(it, groups, typos) }
             .filter { it.second > 0 }
             .sortedByDescending { it.second }
             .map { it.first }
     }
 
-    private fun score(document: SearchableDocument, groups: List<Set<String>>): Int {
+    private fun score(document: SearchableDocument, groups: List<Set<String>>, typos: Boolean): Int {
         val title = tokenize("${document.title} ${document.type}")
         val category = tokenize(document.category)
         val text = tokenize(document.text).toSet()
         val scores = groups.map { group ->
             when {
-                title.any { matches(it, group) } -> 10
-                category.any { matches(it, group) } -> 6
+                title.any { matches(it, group, typos) } -> 10
+                category.any { matches(it, group, typos) } -> 6
                 text.any { matches(it, group) } -> 2
                 else -> 0
             }
@@ -48,8 +56,26 @@ class LocalSearch : DocumentSearch {
     }
 
     // Prefix matching from three letters, so results appear while typing.
-    private fun matches(token: String, group: Set<String>) =
-        group.any { token == it || (it.length >= 3 && token.startsWith(it)) }
+    private fun matches(token: String, group: Set<String>, typos: Boolean = false) =
+        group.any { token == it || (it.length >= 3 && token.startsWith(it)) || (typos && similar(token, it)) }
+
+    /** True when the words differ by one or two letters. Short words and numbers must match exactly. */
+    private fun similar(a: String, b: String): Boolean {
+        val shortest = minOf(a.length, b.length)
+        if (shortest < 5 || a.any { it.isDigit() } || b.any { it.isDigit() }) return false
+        val allowed = if (shortest >= 8) 2 else 1
+        if (kotlin.math.abs(a.length - b.length) > allowed) return false
+        var row = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val next = IntArray(b.length + 1)
+            next[0] = i
+            for (j in 1..b.length) {
+                next[j] = minOf(row[j] + 1, next[j - 1] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            }
+            row = next
+        }
+        return row[b.length] <= allowed
+    }
 
     private fun tokenize(value: String) = value.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
 
@@ -64,6 +90,11 @@ class LocalSearch : DocumentSearch {
             setOf("marksheet", "marks", "grade", "result"),
             setOf("education", "degree", "college", "school"),
             setOf("insurance", "policy"),
+            setOf("10", "10th", "tenth", "matric"),
+            setOf("12", "12th", "twelfth", "intermediate"),
+            setOf("resume", "cv", "biodata"),
+            setOf("aadhaar", "aadhar", "adhar", "adhaar"),
+            setOf("payslip", "salary"),
         )
     }
 }

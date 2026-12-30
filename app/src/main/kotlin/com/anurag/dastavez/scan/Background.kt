@@ -25,7 +25,6 @@ import androidx.work.workDataOf
 import com.anurag.dastavez.DastavezApp
 import com.anurag.dastavez.MainActivity
 import com.anurag.dastavez.R
-import com.anurag.dastavez.data.FoundFileEntity
 import java.io.IOException
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
@@ -85,8 +84,8 @@ class ScanWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
         val watching = app.settings.watchFiles
         if (StorageAccess.granted(applicationContext) && (mode == OPEN || watching)) {
             try {
-                val recognized = app.scanner.scan()
-                if (mode != OPEN) Notifications.found(applicationContext, recognized)
+                val summary = app.scanner.scan()
+                if (mode != OPEN) Notifications.found(applicationContext, summary)
             } catch (_: IOException) {
                 // The next check tries again.
             }
@@ -119,13 +118,23 @@ object Notifications {
         )
     }
 
-    fun found(context: Context, files: List<FoundFileEntity>) {
+    fun found(context: Context, summary: ScanSummary) {
+        if (summary.saved.isNotEmpty()) {
+            val one = summary.saved.singleOrNull()
+            show(
+                context, FOUND, 2,
+                title = if (one != null) "Saved: ${one.title}" else "Saved ${summary.saved.size} documents",
+                text = "Tap to see or undo.",
+                openFound = true,
+            )
+        }
+        val files = summary.toCheck
         if (files.isEmpty()) return
         val single = files.singleOrNull()
         show(
             context, FOUND, 1,
             title = if (single != null) "Looks like: ${single.title}" else "${files.size} new documents found",
-            text = if (single != null) "Tap to save it to ${single.category}." else "Tap to check and save them.",
+            text = "Tap to tell Dastavez where it belongs.",
             openFound = true,
         )
     }

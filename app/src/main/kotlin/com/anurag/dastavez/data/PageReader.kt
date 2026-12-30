@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -27,7 +28,10 @@ class PageReader {
         if (file.isPdf()) openPdf(file) { render(it, index, width) } else decodeImage(file, width)
     }
 
-    suspend fun readText(file: File, maxPages: Int = 5): String {
+    suspend fun readText(file: File, maxPages: Int = 5): String = readText(file, maxPages) { false }
+
+    /** Stops as soon as [enough] says the text so far is sufficient, which saves most of the work. */
+    suspend fun readText(file: File, maxPages: Int, enough: suspend (String) -> Boolean): String {
         val extension = file.extension.lowercase()
         if (!FileTypes.hasPages(extension)) {
             return withContext(Dispatchers.IO) { file.inputStream().use { OfficeText.read(it, extension) } }.take(MAX_TEXT)
@@ -35,11 +39,23 @@ class PageReader {
         val pages = minOf(pageCount(file), maxPages)
         val text = StringBuilder()
         for (index in 0 until pages) {
-            val bitmap = page(file, index)
-            text.appendLine(recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text)
-            bitmap.recycle()
+            text.appendLine(ownText(file, index) ?: recognize(file, index))
+            if (index < pages - 1 && enough(text.toString())) break
         }
         return text.toString().trim().take(MAX_TEXT)
+    }
+
+    /** Digital PDFs already contain their text. Android can hand it over from version 15. */
+    private suspend fun ownText(file: File, index: Int): String? {
+        if (Build.VERSION.SDK_INT < 35 || !file.isPdf()) return null
+        return withContext(Dispatchers.IO) {
+            openPdf(file) { pdf -> pdf.openPage(index).use { page -> page.textContents.joinToString("\n") { it.text } } }
+        }.takeIf { text -> text.count { it.isLetterOrDigit() } > 80 } // Less than this is usually a scan with a stamp.
+    }
+
+    private suspend fun recognize(file: File, index: Int): String {
+        val bitmap = page(file, index)
+        return recognizer.process(InputImage.fromBitmap(bitmap, 0)).await().text.also { bitmap.recycle() }
     }
 
     private fun <T> openPdf(file: File, block: (PdfRenderer) -> T): T {

@@ -42,6 +42,22 @@ object VehicleIds {
     fun registration(text: String): String? =
         registration.find(text.uppercase())?.value?.filter { it.isLetterOrDigit() }
 
+    /** Also finds a number that the text reader got slightly wrong, such as O for 0. */
+    fun appearsIn(text: String, id: String): Boolean = canonical(text).contains(canonical(id))
+
+    private fun canonical(value: String) = buildString {
+        for (c in value.uppercase()) {
+            when (c) {
+                'O', 'Q', 'D' -> append('0')
+                'I', 'L' -> append('1')
+                'Z' -> append('2')
+                'S' -> append('5')
+                'B' -> append('8')
+                else -> if (c.isLetterOrDigit()) append(c)
+            }
+        }
+    }
+
     fun all(text: String): List<String> {
         val upper = text.uppercase()
         return (registration.findAll(upper) + chassis.findAll(upper))

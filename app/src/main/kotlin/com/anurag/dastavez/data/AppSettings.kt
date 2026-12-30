@@ -1,6 +1,8 @@
 package com.anurag.dastavez.data
 
 import android.content.Context
+import com.anurag.dastavez.core.classify.OwnerProfile
+import com.anurag.dastavez.core.classify.Vehicle
 
 /** Simple on/off choices and dates. Secrets are kept in [AiSettings]. */
 class AppSettings(context: Context) {
@@ -13,6 +15,30 @@ class AppSettings(context: Context) {
     var includePhotos: Boolean
         get() = preferences.getBoolean("photos", false)
         set(value) = preferences.edit().putBoolean("photos", value).apply()
+
+    /** Saves clear matches from a scan without asking. Needs a profile. */
+    var autoSave: Boolean
+        get() = preferences.getBoolean("autoSave", true)
+        set(value) = preferences.edit().putBoolean("autoSave", value).apply()
+
+    /** The user's name and vehicle numbers. Never sent anywhere. */
+    var profile: OwnerProfile
+        get() = OwnerProfile(
+            preferences.getString("name", "").orEmpty(),
+            preferences.getString("vehicles", "").orEmpty().lines().mapNotNull { line ->
+                val parts = line.split("|")
+                if (parts.size == 2) Vehicle(parts[0], parts[1]) else null
+            },
+        )
+        set(value) = preferences.edit()
+            .putString("name", value.name)
+            .putString("vehicles", value.vehicles.joinToString("\n") { "${it.kind}|${it.number}" })
+            .apply()
+
+    /** Documents saved automatically that the user has not looked at yet. */
+    var autoSaved: Set<Long>
+        get() = preferences.getStringSet("autoSaved", emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+        set(value) = preferences.edit().putStringSet("autoSaved", value.map { it.toString() }.toSet()).apply()
 
     var lastScan: Long
         get() = preferences.getLong("lastScan", 0)

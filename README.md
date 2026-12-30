@@ -2,7 +2,12 @@
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.2)
+## What it does (0.3)
+
+- Bike and car checks: DL, RC, insurance and PUC, matched by registration number only
+- Packs for job applications, admission and renting, with missing papers shown and one-tap sharing
+- Saves papers that carry your name or vehicle number without asking, with undo. Asks about the rest
+- Key documents first in every category, old papers below
 
 - Scans the phone for PDF, Word and Excel files (photos optional) and suggests where each belongs
 - Watches for new downloads and transfers, and notifies you when one looks like a document
@@ -46,6 +51,7 @@ In the repo's Settings > Secrets and variables > Actions, add `KEYSTORE_BASE64` 
 | Adapter | `GeminiProvider`, `OpenAiCompatibleProvider` | Hide each vendor's API format |
 | Decorator | `RedactingAiProvider` | Masks ID numbers for every provider |
 | Chain of Responsibility | `ClassifierChain` | Free offline rules first, then AI |
+| Specification | `Packs`, `OwnerMatcher` | Rules for what belongs where, as plain testable data |
 | Repository | `DocumentRepository` | One entry point to files and the database |
 
 `core` is plain Kotlin with no Android code. `app` holds the Android parts.
@@ -59,8 +65,13 @@ In the repo's Settings > Secrets and variables > Actions, add `KEYSTORE_BASE64` 
 It then appears in Settings. For services with an OpenAI-style API, no code is needed: choose
 "OpenAI-compatible" and enter the address and model.
 
+## Licences
+
+The Inter typeface is bundled under the SIL Open Font License. See `licenses/Inter.txt`.
+
 ## Privacy
 
+- Your name and vehicle numbers are stored only on the phone and are never sent to AI.
 - A scan never sends anything to AI. "Suggest with AI" does so for one document, when you tap it.
 - AI is off by default. Once on, unrecognized documents you add yourself are sent for a suggestion. The API key is entered in Settings and encrypted with Android Keystore.
   Never put a key in the code.

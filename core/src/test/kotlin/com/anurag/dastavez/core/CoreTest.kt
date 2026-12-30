@@ -146,6 +146,19 @@ class CoreTest {
         assertEquals(emptyList<Long>(), search.rank("zzz", documents))
     }
 
+    @Test fun searchForgivesTypos() {
+        val more = documents + SearchableDocument(5, "Bike Insurance", "Bike", "Insurance", "policy") +
+            SearchableDocument(6, "Class 10 Marksheet", "Education", "Class 10 Marksheet", "") +
+            SearchableDocument(7, "Class 12 Marksheet", "Education", "Class 12 Marksheet", "") +
+            SearchableDocument(8, "Aadhaar", "Identity", "Aadhaar", "")
+        val search = LocalSearch()
+        assertEquals(listOf(5L), search.rank("insurence", more))
+        assertEquals(6L, search.rank("10th marksheet", more).first())
+        assertEquals(7L, search.rank("12th", more).first())
+        assertEquals(listOf(8L), search.rank("adhar", more))
+        assertEquals(emptyList<Long>(), search.rank("elephant", more))
+    }
+
     @Test fun aiSearchKeepsOnlyKnownIdsAndSendsNoText() = runBlocking {
         val ai = FakeAi("3, 99, 3")
         assertEquals(listOf(3L), AiSearch { ai }.search("where I live", documents))

@@ -103,6 +103,13 @@ interface FoundFileDao {
     @Query("UPDATE found_files SET status = 'SAVED' WHERE sha256 = :hash")
     suspend fun markSaved(hash: String)
 
+    /** Puts a file back in the list after an automatic save is undone. */
+    @Query("UPDATE found_files SET status = 'SUGGESTED' WHERE sha256 = :hash AND status = 'SAVED' AND category != ''")
+    suspend fun reopen(hash: String)
+
+    @Query("SELECT * FROM found_files WHERE status = 'SUGGESTED'")
+    suspend fun suggested(): List<FoundFileEntity>
+
     @Query("DELETE FROM found_files WHERE path = :path")
     suspend fun delete(path: String)
 

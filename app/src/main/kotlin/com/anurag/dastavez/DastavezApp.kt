@@ -55,6 +55,7 @@ class AppContainer(val context: Context) {
         pages = pages,
         classifier = ClassifierChain(listOf(RuleBasedClassifier(), aiClassifier)),
         aiOnly = ClassifierChain(listOf(aiClassifier)),
+        settings = settings,
     )
 
     val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository)

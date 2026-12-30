@@ -16,6 +16,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.anurag.dastavez.core.ai.AiConfig
+import com.anurag.dastavez.core.classify.OwnerProfile
+import com.anurag.dastavez.core.classify.Vehicle
+import com.anurag.dastavez.core.classify.VehicleKind
 import com.anurag.dastavez.data.AiSettings
 
 @Composable
@@ -42,6 +46,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            ProfilePanel(viewModel)
             BackupPanel(viewModel)
             AiPanel(viewModel)
             Panel {
@@ -49,6 +54,54 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 Text("Bring back files you ignored in Phone scan.")
                 OutlinedButton(onClick = viewModel::showIgnoredAgain) { Text("Check them again") }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfilePanel(viewModel: MainViewModel) {
+    var name by remember { mutableStateOf(viewModel.profile.name) }
+    var vehicles by remember { mutableStateOf(viewModel.profile.vehicles) }
+    var kind by remember { mutableStateOf(VehicleKind.BIKE) }
+    var number by remember { mutableStateOf("") }
+    val typed = Vehicle.of(kind, number)
+    // A number that was typed but not added yet is still saved.
+    val all = if (typed == null || vehicles.any { it.number == typed.number }) vehicles else vehicles + typed
+    Panel {
+        Text("You and your vehicles", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Used to recognize your own papers. These details stay on this phone.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Your full name") }, singleLine = true,
+            supportingText = { Text("First and last name, as printed on your documents") },
+        )
+        vehicles.forEach { vehicle ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${vehicle.kind}  ${plateText(vehicle.number)}", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                TextButton(onClick = { vehicles = vehicles - vehicle }) { Text("Remove") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(VehicleKind.BIKE, VehicleKind.CAR).forEach { option -> FilterChip(kind == option, { kind = option }, { Text(option) }) }
+        }
+        OutlinedTextField(
+            number, { number = it }, Modifier.fillMaxWidth(), label = { Text("$kind number") }, singleLine = true,
+            placeholder = { Text("XX 00 AB 0000") },
+            isError = number.isNotBlank() && typed == null,
+            supportingText = { if (number.isNotBlank() && typed == null) Text("Enter the full number from the plate.") },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    vehicles = all
+                    number = ""
+                    viewModel.saveProfile(OwnerProfile(name.trim(), all))
+                },
+                enabled = number.isBlank() || typed != null,
+            ) { Text("Save") }
+            OutlinedButton(onClick = { vehicles = all; number = "" }, enabled = typed != null) { Text("Add another") }
         }
     }
 }

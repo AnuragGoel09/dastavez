@@ -9,6 +9,8 @@ data class ClassificationInput(
     val existingCategories: List<String>,
     /** Registration or chassis number to category, learned from saved documents. */
     val vehicleCategories: Map<String, String> = emptyMap(),
+    /** Registration or chassis number to the user's own vehicle. */
+    val ownVehicles: Map<String, Vehicle> = emptyMap(),
 )
 
 data class Classification(

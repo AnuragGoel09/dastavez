@@ -2,11 +2,14 @@ package com.anurag.dastavez.scan
 
 import android.os.Environment
 import com.anurag.dastavez.core.classify.Classification
+import com.anurag.dastavez.core.classify.OwnerMatcher
+import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.files.FileStamp
 import com.anurag.dastavez.core.files.ScanRules
 import com.anurag.dastavez.data.AppSettings
 import com.anurag.dastavez.data.DocumentDao
+import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.DocumentRepository
 import com.anurag.dastavez.data.FileStore
 import com.anurag.dastavez.data.FileTypes
@@ -28,6 +31,9 @@ import kotlin.coroutines.coroutineContext
 
 data class ScanProgress(val done: Int, val total: Int)
 
+/** [saved] were clearly the user's own. [toCheck] were recognized but need an answer. */
+data class ScanSummary(val saved: List<DocumentEntity>, val toCheck: List<FoundFileEntity>)
+
 /**
  * Finds documents on the phone and suggests where they belong. It only reads files.
  * Results are stored one by one, so an interrupted scan continues where it stopped.
@@ -46,8 +52,7 @@ class PhoneScanner(
     private val mutableProgress = MutableStateFlow<ScanProgress?>(null)
     val progress: StateFlow<ScanProgress?> = mutableProgress.asStateFlow()
 
-    /** Returns the newly recognized documents. */
-    suspend fun scan(): List<FoundFileEntity> = lock.withLock {
+    suspend fun scan(): ScanSummary = lock.withLock {
         withContext(Dispatchers.IO) {
             try {
                 mutableProgress.value = ScanProgress(0, 0)
@@ -58,7 +63,7 @@ class PhoneScanner(
         }
     }
 
-    private suspend fun run(): List<FoundFileEntity> {
+    private suspend fun run(): ScanSummary {
         val root = Environment.getExternalStorageDirectory()
         // Without this check, a storage problem would look as if every file had been deleted.
         if (root.listFiles() == null) throw IOException("Could not read the phone's storage.")
@@ -68,7 +73,8 @@ class PhoneScanner(
         val recognized = mutableListOf<FoundFileEntity>()
         diff.toRead.forEachIndexed { index, stamp ->
             coroutineContext.ensureActive()
-            mutableProgress.value = ScanProgress(index, diff.toRead.size)
+            // Counts files finished in earlier runs too, so reopening the app does not restart the number.
+            mutableProgress.value = ScanProgress(current.size - diff.toRead.size + index, current.size)
             try {
                 val result = examine(stamp)
                 if (result.status == FoundFileEntity.SUGGESTED) recognized += result
@@ -84,7 +90,9 @@ class PhoneScanner(
             found.forgetDuplicates(old.sha256) // A remaining copy is looked at again next time.
         }
         settings.lastScan = System.currentTimeMillis()
-        return recognized
+        val saved = repository.autoSave()
+        val hashes = saved.map { it.sha256 }.toSet()
+        return ScanSummary(saved, recognized.filter { it.sha256 !in hashes })
     }
 
     private fun list(root: File): List<FileStamp> =
@@ -114,7 +122,11 @@ class PhoneScanner(
 
     private suspend fun read(file: File, base: FoundFileEntity): FoundFileEntity {
         val text = try {
-            pages.readText(file, maxPages = 3)
+            // Page 1 is usually enough. Later pages are read only when the owner is still unclear.
+            pages.readText(file, maxPages = 3) { soFar ->
+                val match = rules.classify(repository.input(soFar, file.name))
+                match != null && OwnerMatcher.check(match, soFar, settings.profile) == Ownership.MINE
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

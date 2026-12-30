@@ -11,6 +11,12 @@ object ScanRules {
     private const val MAX_SIZE = 50L * 1024 * 1024
     private val privateFolders = setOf("Android/data", "Android/obb")
 
+    // Files with telling names are read first, so the important ones show up early.
+    private val likely = Regex(
+        "(^|[^a-z])(rc|dl|puc|pan|cv)([^a-z]|$)|insur|policy|licen[cs]e|aadha|mark ?sheet|degree|passport|resume|rent|certificate|10th|12th",
+        RegexOption.IGNORE_CASE,
+    )
+
     /** [relativePath] uses "/" and starts below the phone's storage root. */
     fun shouldEnter(relativePath: String): Boolean =
         relativePath !in privateFolders && !relativePath.substringAfterLast('/').startsWith(".")
@@ -26,7 +32,9 @@ object ScanRules {
         val before = known.associateBy { it.path }
         val now = current.map { it.path }.toSet()
         return ScanDiff(
-            toRead = current.filter { before[it.path] != it }.sortedByDescending { it.modified },
+            toRead = current.filter { before[it.path] != it }.sortedWith(
+                compareByDescending<FileStamp> { likely.containsMatchIn(it.path.substringAfterLast('/')) }.thenByDescending { it.modified },
+            ),
             gone = known.map { it.path }.filter { it !in now },
         )
     }

@@ -8,7 +8,10 @@ import com.anurag.dastavez.core.classify.Categories
 import com.anurag.dastavez.core.classify.Classification
 import com.anurag.dastavez.core.classify.ClassificationInput
 import com.anurag.dastavez.core.classify.ClassifierChain
+import com.anurag.dastavez.core.classify.OwnerMatcher
+import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
+import com.anurag.dastavez.core.classify.Vehicle
 import com.anurag.dastavez.core.classify.VehicleIds
 import java.io.File
 import java.io.IOException
@@ -38,6 +41,7 @@ class DocumentRepository(
     private val pages: PageReader,
     private val classifier: ClassifierChain,
     private val aiOnly: ClassifierChain,
+    private val settings: AppSettings,
 ) {
     val documents: Flow<List<DocumentEntity>> = dao.observeAll()
     val waiting: Flow<List<FoundFileEntity>> = found.observeWaiting()
@@ -82,21 +86,67 @@ class DocumentRepository(
         return result.classification?.let { draft.copy(suggestion = it, warning = null) }
     }
 
-    suspend fun save(draft: DocumentDraft, title: String, category: String, expiry: LocalDate?) {
-        dao.insert(
+    suspend fun save(
+        draft: DocumentDraft, title: String, category: String, type: String, expiry: LocalDate?, vehicleNumber: String?,
+    ): Long {
+        val id = dao.insert(
             DocumentEntity(
                 title = title.trim(),
                 category = category.trim(),
-                type = draft.suggestion?.type.orEmpty(),
+                type = type,
                 storedName = draft.file.storedName,
                 mimeType = draft.file.mimeType,
                 sha256 = draft.file.sha256,
                 text = draft.text,
-                vehicleNumber = draft.suggestion?.vehicleNumber,
+                vehicleNumber = vehicleNumber,
                 expiryEpochDay = expiry?.toEpochDay(),
             ),
         )
         found.markSaved(draft.file.sha256)
+        return id
+    }
+
+    /**
+     * Saves the found files that are clearly the user's own, and nothing else.
+     * Checking again each time means a new name or vehicle number also works for older results.
+     */
+    suspend fun autoSave(): List<DocumentEntity> {
+        val profile = settings.profile
+        if (!settings.autoSave || !profile.isSet) return emptyList()
+        val rules = RuleBasedClassifier()
+        val ids = mutableListOf<Long>()
+        for (item in found.suggested()) {
+            val match = rules.classify(input(item.text, item.name)) ?: continue
+            if (OwnerMatcher.check(match, item.text, profile) != Ownership.MINE) continue
+            try {
+                val draft = prepare(item)
+                ids += save(draft, match.title, match.category, match.type, match.expiry, match.vehicleNumber)
+            } catch (_: IOException) {
+                // Already saved, or the file is gone.
+            }
+        }
+        if (ids.isEmpty()) return emptyList()
+        settings.autoSaved = settings.autoSaved + ids
+        return dao.getAll().filter { it.id in ids }
+    }
+
+    suspend fun undoAutoSave() {
+        val ids = settings.autoSaved
+        dao.getAll().filter { it.id in ids }.forEach {
+            delete(it)
+            found.reopen(it.sha256)
+        }
+        settings.autoSaved = emptySet()
+    }
+
+    /** Links older documents to a vehicle once its number is known. A number that is already set is never changed. */
+    suspend fun linkVehicles() {
+        val own = ownVehicles(dao.getAll())
+        dao.getAll().filter { it.type in RuleBasedClassifier.vehicleTypes }.forEach { document ->
+            if (settings.profile.vehicles.any { it.number == document.vehicleNumber }) return@forEach
+            val vehicle = own.entries.firstOrNull { VehicleIds.appearsIn(document.text, it.key) }?.value ?: return@forEach
+            dao.update(document.copy(vehicleNumber = vehicle.number, category = vehicle.kind))
+        }
     }
 
     /** Saves many found files with their suggested details. Returns how many could not be saved. */
@@ -106,7 +156,7 @@ class DocumentRepository(
             onProgress(index + 1)
             try {
                 val draft = prepare(item)
-                save(draft, item.title, item.category, item.expiryEpochDay?.let(LocalDate::ofEpochDay))
+                save(draft, item.title, item.category, item.type, item.expiryEpochDay?.let(LocalDate::ofEpochDay), item.vehicleNumber)
             } catch (_: IOException) {
                 if (found.find(item.path)?.status != FoundFileEntity.SAVED) failed++
             }
@@ -130,7 +180,16 @@ class DocumentRepository(
 
     suspend fun input(text: String, fileName: String): ClassificationInput {
         val saved = dao.getAll()
-        return ClassificationInput(text, fileName, categories(saved), vehicleCategories(saved))
+        return ClassificationInput(text, fileName, categories(saved), vehicleCategories(saved), ownVehicles(saved))
+    }
+
+    /** Registration numbers from the profile, plus chassis numbers seen on papers of those vehicles. */
+    private fun ownVehicles(saved: List<DocumentEntity>): Map<String, Vehicle> {
+        val vehicles = settings.profile.vehicles.associateBy { it.number }
+        val chassis = saved.filter { it.vehicleNumber in vehicles }.flatMap { document ->
+            VehicleIds.all(document.text).filter { it.length == 17 }.map { it to vehicles.getValue(document.vehicleNumber!!) }
+        }
+        return vehicles + chassis
     }
 
     /** The user's own choice for a vehicle decides where its next papers go. */
@@ -187,7 +246,7 @@ class DocumentRepository(
     }
 }
 
-private fun FoundFileEntity.suggestion(): Classification? =
+fun FoundFileEntity.suggestion(): Classification? =
     if (category.isBlank()) null
     else Classification(
         title = title, category = category, type = type, expiry = expiryEpochDay?.let(LocalDate::ofEpochDay),

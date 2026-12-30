@@ -1,0 +1,87 @@
+package com.anurag.dastavez.core
+
+import com.anurag.dastavez.core.classify.*
+import com.anurag.dastavez.core.files.*
+import com.anurag.dastavez.core.packs.*
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+/** All names, documents and numbers here are made up. */
+class PacksAndOwnershipTest {
+    private val bike = Vehicle("Bike", "XX00AB0001")
+    private val car = Vehicle("Car", "XX00CD0002")
+    private val profile = OwnerProfile("Test Person", listOf(bike, car))
+    private val own = profile.vehicles.associateBy { it.number }
+
+    private fun classify(text: String, name: String = "f.pdf") = runBlocking {
+        RuleBasedClassifier().classify(ClassificationInput(text, name, Categories.defaults, ownVehicles = own))!!
+    }
+    private fun owner(text: String) = OwnerMatcher.check(classify(text), text, profile)
+
+    @Test fun numberDecidesTheVehicleEvenWhenWordsDisagree() {
+        val text = "Motor Insurance Policy No 1\nTwo wheeler and scooter cover\nRegistration No XX 00 CD 0002"
+        assertEquals("Car", classify(text).category)
+        assertEquals("Car Insurance", classify(text).title)
+        assertEquals(Ownership.MINE, owner(text))
+    }
+
+    @Test fun misreadNumberStillMatches() {
+        val found = classify("Pollution Under Control\nXX OO A8 OOO1")
+        assertEquals("Bike" to bike.number, found.category to found.vehicleNumber)
+    }
+
+    @Test fun otherVehiclesAreNeverMine() {
+        assertEquals(Ownership.OTHER_VEHICLE, owner("Pollution Under Control XX00EF0003 Test Person"))
+        assertEquals(Ownership.NO_VEHICLE_NUMBER, owner("Pollution Under Control Test Person"))
+    }
+
+    @Test fun nameDecidesPersonalPapers() {
+        assertEquals(Ownership.MINE, owner("Statement of marks\nName: PERSON, Test"))
+        assertEquals(Ownership.NAME_NOT_FOUND, owner("Statement of marks\nName: Someone Else\nTest centre 5\nContact person"))
+        val text = "Statement of marks Test"
+        assertEquals(Ownership.NAME_NOT_FOUND, OwnerMatcher.check(classify(text), text, OwnerProfile("Test")))
+        assertEquals(Ownership.NAME_NOT_FOUND, OwnerMatcher.check(classify(text), text, OwnerProfile("")))
+    }
+
+    @Test fun vehicleNumbersAreChecked() {
+        assertEquals(bike, Vehicle.of("Bike", "xx-00 ab 0001"))
+        assertNull(Vehicle.of("Bike", "hello"))
+        assertNull(Vehicle.of("Bike", ""))
+    }
+
+    @Test fun schoolMarksheets() {
+        assertEquals(DocumentKinds.CLASS_10, classify("CBSE Secondary School Examination 2015\nStatement of Marks").type)
+        assertEquals(DocumentKinds.CLASS_12, classify("Senior School Certificate Examination 2017\nMarks Statement").type)
+        assertEquals(DocumentKinds.MARKSHEET, classify("University Semester 3 Grade Card").type)
+        assertEquals(DocumentKinds.CLASS_12, classify("", "12th marksheet.pdf").type)
+        assertEquals("CBSE, 2015", DocumentKinds.facts(DocumentKinds.CLASS_10, "CBSE Secondary School Examination, 2015 Roll 1234567"))
+        assertEquals("Question Paper", classify("Physics\nTime allowed 3 hours\nAttempt all questions").type)
+    }
+
+    private fun doc(id: Long, type: String, number: String? = null, expiry: Long? = null, category: String = "Bike") =
+        PackDocument(id, type, category, number, expiry, id)
+    private fun fill(vehicle: Vehicle, vararg documents: PackDocument) = Packs.fill(Packs.forVehicle(vehicle), documents.toList(), today = 100)
+
+    @Test fun bikeAndCarPacksNeverMix() {
+        val all = arrayOf(
+            doc(1, "RC", bike.number), doc(2, "RC", car.number, category = "Bike"), doc(3, "Driving Licence"),
+            doc(4, "Insurance", car.number), doc(5, "PUC"),
+        )
+        assertEquals(listOf(3L, 1L, null, null), fill(bike, *all).map { it.document?.id })
+        assertEquals(listOf(3L, 2L, 4L, null), fill(car, *all).map { it.document?.id })
+    }
+
+    @Test fun packPrefersThePaperStillValid() {
+        val puc = fill(bike, doc(1, "PUC", bike.number, 110), doc(2, "PUC", bike.number, 90)).last()
+        assertEquals(1L, puc.document?.id)
+        assertTrue(puc.expiresSoon)
+        assertTrue(fill(bike, doc(2, "PUC", bike.number, 99)).last().expired)
+        assertFalse(fill(bike, doc(2, "PUC", bike.number, 500)).last().expiresSoon)
+    }
+
+    @Test fun likelyFilesAreReadFirst() {
+        val old = FileStamp("/a/my_RC.pdf", 1, 1); val new = FileStamp("/a/menu.pdf", 1, 9)
+        assertEquals(listOf(old, new), ScanRules.diff(emptyList(), listOf(new, old)).toRead)
+    }
+}
