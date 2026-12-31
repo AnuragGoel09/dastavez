@@ -13,8 +13,11 @@ android {
         applicationId = "com.anurag.dastavez"
         minSdk = 28
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.6.0"
+        versionCode = 20
+        versionName = "0.9.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Phones, plus the virtual phone that runs the tests.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     // Set by GitHub Actions. With one permanent key, updates install without losing data.
@@ -28,6 +31,19 @@ android {
         }
     }
 
+    buildTypes {
+        release {
+            // The same key as the test builds, so it installs over them and keeps the papers.
+            // Without the key there is no signature, because an app signed with a throwaway key could never be updated.
+            signingConfig = if (keystore.isNullOrBlank()) null else signingConfigs.getByName("debug")
+            // Shrinking could remove parts of the model library, which is called by name. Size matters less than that.
+            isMinifyEnabled = false
+        }
+    }
+    dependenciesInfo { includeInApk = false }
+    // Android's checker cannot read the model library, which is built with newer tools.
+    lint { checkReleaseBuilds = false }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -37,7 +53,10 @@ android {
         compose = true
         buildConfig = true
     }
-    packaging { jniLibs { pickFirsts += "**/libc++_shared.so" } }
+    packaging {
+        jniLibs { pickFirsts += "**/libc++_shared.so" }
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    }
 }
 
 dependencies {
@@ -72,4 +91,10 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

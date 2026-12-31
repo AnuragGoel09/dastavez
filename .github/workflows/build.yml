@@ -6,29 +6,103 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
+      - name: Read the version
+        id: version
+        run: echo "version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
+
       - name: Prepare the permanent signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/dastavez.jks"
-            echo "DASTAVEZ_KEYSTORE=$RUNNER_TEMP/dastavez.jks" >> "$GITHUB_ENV"
-          else
-            echo "::warning::No permanent signing key. This APK cannot update an installed one."
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::No permanent signing key. Add the secrets KEYSTORE_BASE64 and KEYSTORE_PASSWORD. See README.md."
+            exit 1
           fi
-      - run: ./gradlew :core:test :app:assembleDebug --continue
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/dastavez.jks"
+          echo "DASTAVEZ_KEYSTORE=$RUNNER_TEMP/dastavez.jks" >> "$GITHUB_ENV"
+
+      - name: Test the rules and build the apps
+        run: ./gradlew :core:test :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest --continue
         env:
           DASTAVEZ_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+
+      - name: Check the signature and name the file
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/Tuck-${{ steps.version.outputs.version }}.apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs out/*.apk
+          (cd out && sha256sum *.apk > checksum.txt)
+
+      # Kept even when a screen test fails, so there is something to look at. Only tested versions are released below.
       - uses: actions/upload-artifact@v4
         with:
-          name: tuck-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: tuck-release-apk
+          path: out
+
+      - name: Let the virtual phone run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Open every screen on a virtual phone, then start the release
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          DASTAVEZ_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            ./gradlew :app:connectedDebugAndroidTest
+            bash .github/scripts/try-release.sh out/Tuck-${{ steps.version.outputs.version }}.apk
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screen-test-report
+          path: app/build/reports/androidTests
+          if-no-files-found: ignore
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tuck-release-apk
+      - name: Publish this version once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Version $VERSION is already published. Raise versionCode and versionName for a new one."
+            exit 0
+          fi
+          printf 'Download **Tuck-%s.apk** below and open it on an Android phone (Android 9 or newer).\n\nThe screens were opened and this APK was started on a virtual phone before publishing.\n\nChecksum: `%s`\n' \
+            "$VERSION" "$(cut -d' ' -f1 checksum.txt)" > notes.md
+          gh release create "v$VERSION" "Tuck-$VERSION.apk" --target "$GITHUB_SHA" --title "Tuck $VERSION" --notes-file notes.md

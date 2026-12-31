@@ -24,6 +24,7 @@ import com.anurag.dastavez.MainActivity
 import com.anurag.dastavez.R
 import com.anurag.dastavez.core.classify.Categories
 import com.anurag.dastavez.core.classify.DocumentKinds
+import com.anurag.dastavez.core.classify.ExpiryExtractor
 import com.anurag.dastavez.core.classify.OwnerMatcher
 import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.data.DocumentEntity
@@ -166,7 +167,11 @@ object Notifications {
         val app = (context.applicationContext as DastavezApp).container
         val today = LocalDate.now().toEpochDay()
         val documents = app.database.documents().getAll()
-        documents.forEach { document ->
+        // Without a certificate, the PUC date on the RC is the only one there is.
+        val fromRc = documents.filter { rc -> rc.type == "RC" && documents.none { it.type == "PUC" && it.vehicleNumber == rc.vehicleNumber } }.mapNotNull { rc ->
+            ExpiryExtractor.pucOnRc(rc.text)?.let { rc.copy(title = "${rc.category} PUC", type = "PUC", expiryEpochDay = it.toEpochDay()) }
+        }
+        (documents + fromRc).forEach { document ->
             val expiry = document.expiryEpochDay ?: return@forEach
             // Last year's insurance needs no reminder once a newer one is saved.
             if (documents.any { it.isRenewalOf(document) }) return@forEach

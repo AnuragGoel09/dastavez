@@ -210,4 +210,10 @@ class FilesAndRulesTest {
         assertEquals("2044-12-16", classify(wide)!!.expiry.toString())
         assertEquals(null, classify(rc.replace("Fitness Certificate Valid upto : 16-Dec-2044", ""))!!.expiry)
     }
+
+    @Test fun thePucDateIsReadFromAnRc() {
+        assertEquals("2030-12-16", ExpiryExtractor.pucOnRc(rc).toString())
+        assertEquals(null, ExpiryExtractor.pucOnRc("PUCC No NA Fitness valid upto 16-Dec-2044"))
+        assertEquals(null, ExpiryExtractor.pucOnRc("Insurance Valid upto : 14-Dec-2031"))
+    }
 }

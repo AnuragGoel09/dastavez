@@ -200,6 +200,11 @@ object ExpiryExtractor {
     private val named = Regex("(?:$PHRASE)[^\\d]{0,20}(\\d{1,2})[-/. ]([a-z]{3})[a-z]*[-/. ,]+(\\d{4})", RegexOption.IGNORE_CASE)
     private val months = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
+    private val pucPart = Regex("\\bpucc?\\b((?!fitness|insurance|tax up|regn?\\.? validity)[\\s\\S]){0,400}?valid(ity)?\\s*(up\\s*to|until|till)[^\\d]{0,80}[\\w./ -]{8,14}", RegexOption.IGNORE_CASE)
+
+    /** An RC also lists until when the vehicle's PUC is valid. A new vehicle has no other proof of it. */
+    fun pucOnRc(text: String): LocalDate? = pucPart.find(text)?.let { find(it.value) }
+
     fun find(paper: String): LocalDate? {
         val text = paper.replace(Regex("\\s+"), " ") // Tables leave wide gaps between a label and its date.
         val dates = numeric.findAll(text).mapNotNull { date(it, it.groupValues[2].toInt()) } +

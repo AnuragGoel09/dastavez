@@ -20,6 +20,7 @@ import com.anurag.dastavez.core.ai.AiProviderFactory
 import com.anurag.dastavez.core.ai.AiRequest
 import com.anurag.dastavez.core.ai.PrivacyPolicy
 import com.anurag.dastavez.core.classify.DocumentKinds
+import com.anurag.dastavez.core.classify.ExpiryExtractor
 import com.anurag.dastavez.core.classify.OwnerMatcher
 import com.anurag.dastavez.core.classify.OwnerProfile
 import com.anurag.dastavez.core.classify.Ownership
@@ -88,7 +89,7 @@ sealed interface Screen {
     data class Edit(val id: Long, val from: Screen) : Screen
 }
 
-enum class SettingsGroup { YOU, SECURITY, NOTIFICATIONS, BACKUP, APPEARANCE, ADVANCED }
+enum class SettingsGroup { YOU, SECURITY, NOTIFICATIONS, BACKUP, APPEARANCE, ADVANCED, ABOUT }
 
 /** A short message at the bottom of the screen. With [undo] it offers to take the last step back. */
 class Notice(val text: String, val undo: (() -> Unit)? = null)
@@ -653,9 +654,13 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     fun kindOf(document: DocumentEntity) = DocumentKinds.refine(document.type, document.text)
     fun factsOf(document: DocumentEntity) = DocumentKinds.facts(kindOf(document), document.text)
 
+    private val pucDates = HashMap<String, Long?>()
+    private fun pucUntil(document: DocumentEntity): Long? =
+        if (document.type != DocumentKinds.RC) null else pucDates.getOrPut(document.sha256) { ExpiryExtractor.pucOnRc(document.text)?.toEpochDay() }
+
     fun fill(pack: Pack): List<FilledSlot> = Packs.fill(
         pack,
-        papers.map { PackDocument(it.id, kindOf(it), it.category, it.vehicleNumber, it.expiryEpochDay, it.addedAt) },
+        papers.map { PackDocument(it.id, kindOf(it), it.category, it.vehicleNumber, it.expiryEpochDay, it.addedAt, pucUntil(it)) },
         LocalDate.now().toEpochDay(),
     )
 

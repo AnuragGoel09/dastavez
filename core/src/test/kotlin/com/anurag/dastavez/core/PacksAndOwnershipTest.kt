@@ -191,4 +191,19 @@ class PacksAndOwnershipTest {
         assertEquals(false, has("Royal Enfield Bullet 350", "Royal Enfield Classic 350"))
         assertEquals(null, VehicleNames.find("Classic 350", "", mapOf("1" to Vehicle("Bike", "1", "Classic 350"), "2" to Vehicle("Bike", "2", "Classic 350"))))
     }
+
+    @Test
+    fun theRcStandsInForAMissingPuc() {
+        val own = Vehicle("Bike", "XX00AB0000")
+        fun paper(id: Long, type: String, expiry: Long?, puc: Long? = null, number: String = own.number) = PackDocument(id, type, "Bike", number, expiry, id, puc)
+        fun puc(vararg papers: PackDocument) = Packs.fill(Packs.forVehicle(own), papers.toList(), today = 100).last()
+        val rc = paper(1, "RC", 9000, puc = 500)
+        assertEquals(500L, puc(rc).document?.expiryEpochDay)
+        assertEquals(true, puc(rc).fromRc)
+        assertEquals(true, puc(rc.copy(pucUntil = 50)).expired)
+        // A real certificate always wins, and another vehicle's RC never counts.
+        assertEquals(2L, puc(rc, paper(2, "PUC", 300)).document?.id)
+        assertEquals(null, puc(rc.copy(vehicleNumber = "XX00CD0000")).document)
+        assertEquals(null, puc(paper(1, "RC", 9000)).document)
+    }
 }

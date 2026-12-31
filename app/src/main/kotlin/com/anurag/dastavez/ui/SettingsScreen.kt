@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
@@ -62,6 +63,7 @@ import com.anurag.dastavez.data.AiSettings
 import com.anurag.dastavez.data.ThemeChoice
 import com.anurag.dastavez.model.ModelState
 import kotlinx.coroutines.launch
+import com.anurag.dastavez.BuildConfig
 
 @Composable
 fun SettingsScreen(viewModel: MainViewModel) {
@@ -97,6 +99,7 @@ private fun titleOf(group: SettingsGroup) = when (group) {
     SettingsGroup.BACKUP -> "Backup"
     SettingsGroup.APPEARANCE -> "Appearance"
     SettingsGroup.ADVANCED -> "Advanced"
+    SettingsGroup.ABOUT -> "About and privacy"
 }
 
 private fun iconOf(group: SettingsGroup) = when (group) {
@@ -106,6 +109,7 @@ private fun iconOf(group: SettingsGroup) = when (group) {
     SettingsGroup.BACKUP -> Icons.Outlined.Backup
     SettingsGroup.APPEARANCE -> Icons.Outlined.DarkMode
     SettingsGroup.ADVANCED -> Icons.Outlined.Tune
+    SettingsGroup.ABOUT -> Icons.Outlined.Info
 }
 
 private fun summaryOf(group: SettingsGroup, viewModel: MainViewModel): String = when (group) {
@@ -115,6 +119,7 @@ private fun summaryOf(group: SettingsGroup, viewModel: MainViewModel): String = 
     SettingsGroup.BACKUP -> if (viewModel.lastBackup == 0L) "No backup yet" else "Last backup ${DateUtils.getRelativeTimeSpanString(viewModel.lastBackup)}"
     SettingsGroup.APPEARANCE -> "Light, dark or like the phone"
     SettingsGroup.ADVANCED -> "Recognition, AI and problem report"
+    SettingsGroup.ABOUT -> "Version ${BuildConfig.VERSION_NAME}"
 }
 
 @Composable
@@ -131,6 +136,7 @@ fun SettingsPageScreen(viewModel: MainViewModel, group: SettingsGroup) {
                 SettingsGroup.NOTIFICATIONS -> NotificationPanel(viewModel)
                 SettingsGroup.BACKUP -> BackupPanel(viewModel)
                 SettingsGroup.APPEARANCE -> AppearancePanel(viewModel)
+                SettingsGroup.ABOUT -> AboutPanels()
                 SettingsGroup.ADVANCED -> {
                     RecognitionPanel(viewModel)
                     AiPanel(viewModel)
@@ -144,6 +150,47 @@ fun SettingsPageScreen(viewModel: MainViewModel, group: SettingsGroup) {
             }
         }
     }
+}
+
+@Composable
+private fun AboutPanels() {
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            AppLogo(64.dp)
+            Column {
+                Text("Tuck", style = MaterialTheme.typography.titleLarge)
+                Text("Version ${BuildConfig.VERSION_NAME}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    InfoPanel(
+        "Your papers stay here",
+        "They are kept in this app’s private storage on this phone. There is no account and no server, and nobody else can see them, the maker of Tuck included. " +
+            "Uninstalling the app deletes its copies, so make a backup first.",
+    )
+    InfoPanel(
+        "What uses the internet",
+        "• Reading text: Google’s ML Kit reads your papers on this phone and does not send them anywhere. It does send Google technical data about its own use, " +
+            "such as the phone model, app version, speed and errors.\n" +
+            "• Smarter recognition: only if you download it. The model comes from Hugging Face once and then works offline.\n" +
+            "• AI: off until you turn it on with your own key. The text of some papers then goes to the service you chose, with ID numbers masked. " +
+            "Papers recognized as IDs are not sent.",
+    )
+    InfoPanel(
+        "Please check important papers yourself",
+        "Tuck can misread a date or a paper. It is a helper and does not replace the original. DigiLocker and mParivahan show the official copies of an RC and a licence.",
+    )
+    InfoPanel(
+        "Made with",
+        "AndroidX and Jetpack Compose, Kotlin, LiteRT-LM and the EmbeddingGemma model (Apache License 2.0), Google ML Kit (ML Kit terms), " +
+            "and the Inter typeface (SIL Open Font License 1.1).",
+    )
+}
+
+@Composable
+private fun InfoPanel(title: String, text: String) = Panel {
+    Text(title, style = MaterialTheme.typography.titleMedium)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

@@ -180,12 +180,18 @@ private fun VehiclePaper(viewModel: MainViewModel, filled: FilledSlot, vehicle: 
                 Modifier.fillMaxWidth().padding(16.dp, 14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                IconTile(typeIcon(viewModel.kindOf(document)), MaterialTheme.colorScheme.primary, 40.dp)
-                Text(viewModel.kindOf(document), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                document.expiryEpochDay?.let {
+                IconTile(typeIcon(if (filled.fromRc) filled.slot.name else viewModel.kindOf(document)), MaterialTheme.colorScheme.primary, 40.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(if (filled.fromRc) "${filled.slot.name}, as listed on the RC" else viewModel.kindOf(document), style = MaterialTheme.typography.titleMedium)
+                    if (filled.fromRc) Text(
+                        "No certificate saved yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (filled.fromRc) TextButton(onClick = { viewModel.wantFor(filled.slot, vehicle.number); add() }) { Text("Add") }
+                filled.document?.expiryEpochDay?.let {
                     Text(
                         expiryLabel(it), style = MaterialTheme.typography.labelLarge,
-                        color = if (expiresSoon(document)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (filled.expired || filled.expiresSoon) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

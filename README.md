@@ -4,7 +4,17 @@ Called Dastavez until 0.4.5. The code, package and key keep that name, so update
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.6.0)
+## Get it
+
+Every version that passes its tests is on this repo's Releases page as `Tuck-x.y.z.apk`, for Android 9 and newer.
+Raise `versionCode` and `versionName` in `app/build.gradle.kts` for each new one, or nothing new is published.
+
+Before publishing, GitHub opens the app's main screens on a virtual phone (`EveryScreenTest`) and starts the real APK there
+(`.github/scripts/try-release.sh`). The scan, text reading and the on-phone model still need a try on a real phone.
+
+## What it does (0.9.0)
+
+- Without a PUC certificate, a vehicle check shows the PUC date that is printed on its RC
 
 - Search in the files a scan found: by name, category, folder or words inside. Filters: has my name, category, paper, file type, date, folder. The main search has filters too
 - Quick clean-up: files that look alike are answered together. Papers with the user's name are never offered for it
@@ -59,7 +69,8 @@ Core tests: `./gradlew :core:test`
 
 ### Permanent signing key for GitHub builds
 
-Without it, GitHub signs every APK differently and Android refuses to update the installed app.
+GitHub does not build without it, because Android would refuse to update an app signed with another key.
+Losing the key means that nobody can update any more.
 Create the key once, keep a safe copy, and never commit it:
 
     keytool -genkeypair -keystore ~/dastavez.jks -alias dastavez -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Dastavez"
@@ -97,6 +108,8 @@ The model is licensed under Apache 2.0. The Inter typeface is bundled under the 
 
 ## Privacy
 
+- Google's ML Kit reads text on the phone and does not send it anywhere, but it does send Google technical data about its own use.
+  The app says so under Settings > About and privacy, which Google's terms ask for.
 - The on-phone model is downloaded once from Hugging Face, pinned to one revision and checked by SHA-256.
   After that it works offline, and document text never leaves the phone for it.
 - Your name and vehicle numbers are stored only on the phone and are never sent to AI.

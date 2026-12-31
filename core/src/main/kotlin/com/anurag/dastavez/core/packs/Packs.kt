@@ -10,6 +10,8 @@ data class PackDocument(
     val vehicleNumber: String?,
     val expiryEpochDay: Long?,
     val addedAt: Long,
+    /** Only for an RC: until when it says that the PUC is valid. */
+    val pucUntil: Long? = null,
 )
 
 /** One place in a pack. Any of [types] fills it. */
@@ -17,7 +19,8 @@ data class Slot(val name: String, val types: List<String>, val category: String,
 
 data class Pack(val id: String, val name: String, val slots: List<Slot>, val vehicle: Vehicle? = null)
 
-data class FilledSlot(val slot: Slot, val document: PackDocument?, val expired: Boolean, val expiresSoon: Boolean)
+/** With [fromRc] the paper itself is missing, but [document], the RC, lists its date. */
+data class FilledSlot(val slot: Slot, val document: PackDocument?, val expired: Boolean, val expiresSoon: Boolean, val fromRc: Boolean = false)
 
 /** Documents grouped by when they are needed. A document can be in many packs without being copied. */
 object Packs {
@@ -49,7 +52,7 @@ object Packs {
     )
 
     fun fill(pack: Pack, documents: List<PackDocument>, today: Long): List<FilledSlot> = pack.slots.map { slot ->
-        val best = documents
+        val own = documents
             .filter { it.type in slot.types && belongs(it, pack.vehicle) }
             .sortedWith(
                 compareBy<PackDocument> { it.expiryEpochDay != null && it.expiryEpochDay < today }
@@ -57,9 +60,15 @@ object Packs {
                     .thenByDescending { it.expiryEpochDay ?: 0L }
                     .thenByDescending { it.addedAt },
             ).firstOrNull()
+        val listed = if (own == null && Kind.PUC in slot.types) pucFromRc(documents, pack.vehicle) else null
+        val best = own ?: listed
         val left = best?.expiryEpochDay?.minus(today)
-        FilledSlot(slot, best, expired = left != null && left < 0, expiresSoon = left != null && left in 0..30)
+        FilledSlot(slot, best, expired = left != null && left < 0, expiresSoon = left != null && left in 0..30, fromRc = listed != null)
     }
+
+    private fun pucFromRc(documents: List<PackDocument>, vehicle: Vehicle?): PackDocument? =
+        documents.filter { it.type == Kind.RC && it.pucUntil != null && vehicle != null && belongs(it, vehicle) }
+            .maxByOrNull { it.pucUntil ?: 0L }?.let { it.copy(expiryEpochDay = it.pucUntil) }
 
     /** A vehicle paper is shown only when its number matches. The licence belongs to the rider, not a vehicle. */
     private fun belongs(document: PackDocument, vehicle: Vehicle?): Boolean =
