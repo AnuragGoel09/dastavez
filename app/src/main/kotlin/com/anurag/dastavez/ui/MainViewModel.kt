@@ -30,6 +30,13 @@ import com.anurag.dastavez.core.packs.Pack
 import com.anurag.dastavez.core.packs.PackDocument
 import com.anurag.dastavez.core.packs.Packs
 import com.anurag.dastavez.core.packs.Slot
+import com.anurag.dastavez.core.search.FileGroup
+import com.anurag.dastavez.core.search.FileKind
+import com.anurag.dastavez.core.search.FileSearch
+import com.anurag.dastavez.core.search.FoundItem
+import com.anurag.dastavez.core.search.Lookalikes
+import com.anurag.dastavez.core.search.PaperState
+import com.anurag.dastavez.core.search.SearchFilter
 import com.anurag.dastavez.core.search.SearchableDocument
 import com.anurag.dastavez.core.stacks.Stack
 import com.anurag.dastavez.core.stacks.StackDocument
@@ -51,6 +58,8 @@ import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
@@ -73,6 +82,7 @@ sealed interface Screen {
     data class SettingsPage(val group: SettingsGroup) : Screen
     data class PackDetails(val id: String) : Screen
     data object AutoSaved : Screen
+    data object CleanUp : Screen
     data class Preview(val path: String) : Screen
     data class Viewer(val id: Long, val from: Screen) : Screen
     data class Edit(val id: Long, val from: Screen) : Screen
@@ -139,12 +149,42 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     val wantedType: String? get() = wanted?.types?.first()
     val wantedCategory: String? get() = wanted?.category
 
+    var homeFilter by mutableStateOf(SearchFilter()); private set
+    val isSearching: Boolean get() = query.isNotBlank() || homeFilter.isActive
+
     val searchResults: List<DocumentEntity>
         get() {
+            if (query.isBlank()) return papers.filter(::fitsFilter).sortedByDescending { it.addedAt }
             val ids = aiMatches ?: app.localSearch.rank(query, searchable())
             val byId = documents.associateBy { it.id }
-            return ids.mapNotNull { byId[stacks[it]?.main ?: it] }.distinctBy { it.id }
+            return ids.mapNotNull { byId[stacks[it]?.main ?: it] }.distinctBy { it.id }.filter(::fitsFilter)
         }
+
+    private fun fitsFilter(document: DocumentEntity): Boolean {
+        val wanted: SearchFilter = homeFilter
+        return (wanted.category == null || document.category == wanted.category) &&
+            (wanted.type == null || kindOf(document) == wanted.type) &&
+            (wanted.kind == null || FileKind.of(document.storedName) == wanted.kind) &&
+            (wanted.age == null || wanted.age?.includes(document.addedAt, System.currentTimeMillis()) == true) &&
+            when (wanted.state) {
+                PaperState.STARRED -> document.favourite
+                PaperState.EXPIRING -> expiresSoon(document)
+                null -> true
+            }
+    }
+
+    // Search in the files that were found on the phone
+
+    var foundQuery by mutableStateOf(""); private set
+    var foundFilter by mutableStateOf(SearchFilter()); private set
+
+    /** One group of lookalikes that the user is looking through. */
+    var foundGroup by mutableStateOf<FileGroup?>(null); private set
+    val isSearchingFound: Boolean get() = foundQuery.isNotBlank() || foundFilter.isActive || foundGroup != null
+    var foundResults by mutableStateOf(emptyList<FoundFileEntity>()); private set
+    var lookalikes by mutableStateOf(emptyList<FileGroup>()); private set
+    private var withMyName = emptySet<String>()
+    private var foundSearch: Job? = null
 
     init {
         viewModelScope.launch {
@@ -165,8 +205,10 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 answerQuestions(items)
                 waiting = items
                 waitingLoaded = true
+                updateFound()
                 val paths = items.map { it.path }.toSet()
                 selected = selected.filter { it in paths }.toSet()
+                if (scanProgress != null) delay(500) // A scan changes the list all the time. Not every step needs a new picture.
             }
         }
         if (app.guard.crashed) message = "Tuck closed unexpectedly last time. See Settings, Advanced."
@@ -249,6 +291,68 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         query = text
         aiMatches = null
     }
+
+    fun changeFilter(changed: SearchFilter) { homeFilter = changed }
+
+    fun clearSearch() {
+        search("")
+        homeFilter = SearchFilter()
+    }
+
+    fun searchFound(text: String) {
+        foundQuery = text
+        updateFound(newSearch = true, wait = 200)
+    }
+
+    fun changeFoundFilter(changed: SearchFilter) {
+        foundFilter = changed
+        updateFound(newSearch = true)
+    }
+
+    /** Everything in the group is selected at first, because most of it can usually go. */
+    fun openGroup(group: FileGroup) {
+        foundQuery = ""
+        foundFilter = SearchFilter()
+        foundGroup = group
+        updateFound(newSearch = true)
+        selected = group.paths.toSet()
+        screen = Screen.Found
+    }
+
+    fun clearFoundSearch() {
+        foundQuery = ""
+        foundFilter = SearchFilter()
+        foundGroup = null
+        updateFound(newSearch = true)
+    }
+
+    /** A new search also clears the selection, so an answer never reaches files that are no longer in sight. */
+    private fun updateFound(newSearch: Boolean = false, wait: Long = 0) {
+        if (newSearch) selected = emptySet()
+        foundSearch?.cancel()
+        if (foundGroup?.paths?.none { foundFile(it) != null } == true) foundGroup = null // All of it was answered.
+        if (!isSearchingFound) {
+            foundResults = emptyList()
+            return
+        }
+        foundSearch = viewModelScope.launch {
+            delay(wait)
+            val text = foundQuery
+            val chosen = foundFilter
+            val inside = foundGroup?.paths?.toSet()
+            val files = waiting.filter { inside == null || it.path in inside }
+            val inText = app.repository.waitingWithWords(FileSearch.words(text))
+            foundResults = withContext(Dispatchers.Default) {
+                val byPath = files.associateBy { it.path }
+                FileSearch.find(text, files.map(::toItem), chosen, inText, System.currentTimeMillis()).mapNotNull { byPath[it] }
+            }
+        }
+    }
+
+    private fun toItem(file: FoundFileEntity) = FoundItem(
+        file.path, file.title, file.category, file.type, file.alternative, file.modified,
+        isMine = file.path in withMyName || question(file) == Ownership.MINE || vehicle(file.vehicleNumber) != null,
+    )
 
     fun askAi() = work("Asking AI…") {
         val asked = query
@@ -344,8 +448,17 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         selected = if (selected.containsAll(paths)) selected - paths.toSet() else selected + paths
     }
 
-    fun saveSelected() {
-        val items = recognized.filter { it.path in selected }
+    val selectionNeedsCategory: Boolean get() = unsure.any { it.path in selected }
+
+    /** [category] is for files of an unknown kind. The others keep their own. */
+    fun saveSelected(category: String? = null) {
+        val items = waiting.filter { it.path in selected }.mapNotNull { file ->
+            when {
+                file.status == FoundFileEntity.SUGGESTED -> file
+                category != null -> file.copy(title = file.name.substringBeforeLast('.'), category = category)
+                else -> null
+            }
+        }
         work("Saving ${items.size} documents…") {
             val failed = app.repository.saveFound(items) { busy = "Saving $it of ${items.size}…" }
             selected = emptySet()
@@ -506,6 +619,8 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 item.path to (before[item.path]?.takeIf { it.first == state } ?: (state to app.repository.ownership(item)))
             }
         }
+        withMyName = app.repository.waitingWithName()
+        lookalikes = withContext(Dispatchers.Default) { Lookalikes.group(items.map(::toItem)) }
     }
 
     /** False until the list was read once, so an opened notification does not look like a missing file. */

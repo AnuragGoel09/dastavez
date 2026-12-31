@@ -4,8 +4,10 @@ Called Dastavez until 0.4.5. The code, package and key keep that name, so update
 
 A personal Android app to store, organize and find important documents.
 
-## What it does (0.5.4)
+## What it does (0.6.0)
 
+- Search in the files a scan found: by name, category, folder or words inside. Filters: has my name, category, paper, file type, date, folder. The main search has filters too
+- Quick clean-up: files that look alike are answered together. Papers with the user's name are never offered for it
 - First steps for a new user: name, vehicles, find papers. A welcome-back screen behind the fingerprint prompt
 - Vehicles tab: every bike and car with its details, expiry dates and papers. Add, edit or remove them there
 - Vehicle cards side by side on Home, opening on the one used last. Every category shows how many papers it holds

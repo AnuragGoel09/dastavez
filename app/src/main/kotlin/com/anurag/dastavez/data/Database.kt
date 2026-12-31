@@ -122,6 +122,10 @@ interface FoundFileDao {
     @Query("UPDATE found_files SET status = 'SUGGESTED', confidence = 'WEAK' WHERE sha256 = :hash AND status = 'SAVED' AND category != ''")
     suspend fun reopen(hash: String)
 
+    /** [words] must not hold % or _, which have a special meaning here. */
+    @Query("SELECT path FROM found_files WHERE status IN ('SUGGESTED', 'UNSURE') AND text LIKE '%' || :words || '%'")
+    suspend fun waitingWithText(words: String): List<String>
+
     @Query("SELECT path FROM found_files WHERE status = :status")
     suspend fun pathsWithStatus(status: String): List<String>
 

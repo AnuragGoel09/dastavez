@@ -337,6 +337,16 @@ class DocumentRepository(
         return failed
     }
 
+    /** Which waiting files contain each word. Two letters appear inside too many other words to mean anything. */
+    suspend fun waitingWithWords(words: List<String>): Map<String, Set<String>> =
+        words.filter { it.length >= 3 }.associateWith { found.waitingWithText(it).toSet() }
+
+    /** Waiting files with the user's full name in their text, also those of an unknown kind. */
+    suspend fun waitingWithName(): Set<String> {
+        val name = settings.profile.name.filter { it != '%' && it != '_' }.trim()
+        return if (OwnerMatcher.needsFullName(name)) emptySet() else found.waitingWithText(name).toSet()
+    }
+
     suspend fun ignore(paths: List<String>) =
         paths.chunked(500).forEach { found.setStatus(it, FoundFileEntity.IGNORED) }
 

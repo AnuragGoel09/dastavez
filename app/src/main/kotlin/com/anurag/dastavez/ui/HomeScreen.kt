@@ -29,21 +29,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DocumentScanner
+import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +90,7 @@ fun HomeScreen(viewModel: MainViewModel) {
         val name = viewModel.profile.name.substringBefore(' ')
         ScreenHeader(if (name.isBlank()) "Tuck" else "Hi, $name") { AddButton { viewModel.wantFor(null); add() } }
         SearchBox(viewModel)
-        if (viewModel.query.isNotBlank()) SearchResults(viewModel) else Overview(viewModel)
+        if (viewModel.isSearching) SearchResults(viewModel) else Overview(viewModel)
     }
 }
 
@@ -292,41 +295,51 @@ private fun LazyListScope.documentSection(viewModel: MainViewModel, title: Strin
 
 @Composable
 private fun SearchBox(viewModel: MainViewModel) {
-    OutlinedTextField(
-        value = viewModel.query,
-        onValueChange = viewModel::search,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
-        placeholder = { Text("Search your documents") },
-        leadingIcon = { Icon(Icons.Outlined.Search, null) },
-        trailingIcon = {
-            if (viewModel.query.isNotEmpty()) IconButton(onClick = { viewModel.search("") }) { Icon(Icons.Outlined.Close, "Clear search") }
-        },
-        singleLine = true,
-        shape = MaterialTheme.shapes.medium,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            unfocusedBorderColor = Color.Transparent,
-        ),
-    )
+    var showFilters by rememberSaveable { mutableStateOf(false) }
+    val active = viewModel.homeFilter.isActive
+    SearchField(viewModel.query, "Search your documents", viewModel::search) {
+        IconButton(onClick = { showFilters = !showFilters }) {
+            Icon(Icons.Outlined.FilterList, "Filters", tint = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (showFilters || active) {
+        val filter = viewModel.homeFilter
+        val papers = viewModel.papers
+        val categories = remember(papers) { choicesOf(papers.map { it.category }) }
+        val types = remember(papers, filter.category) {
+            choicesOf(papers.filter { filter.category == null || it.category == filter.category }.map { viewModel.kindOf(it) })
+        }
+        FilterRow(filter, viewModel::changeFilter, categories, types, offerState = true)
+    }
 }
 
 @Composable
 private fun SearchResults(viewModel: MainViewModel) {
     val results = viewModel.searchResults
     LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
+        if (results.isNotEmpty()) item {
+            Text(paperCount(results.size), Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         items(results, key = { it.id }) { document ->
             DocumentRow(viewModel, document, Screen.Home)
         }
-        if (results.isEmpty()) item { EmptyMessage("Nothing found", "Search covers saved documents only. Try another word, such as the document type.") }
-        if (viewModel.aiReady) item {
+        if (results.isEmpty()) item { EmptyMessage("Nothing found", "This looks through your saved papers only. Try another word, or fewer filters.") }
+        if (viewModel.query.isNotBlank()) item {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                TextButton(onClick = { viewModel.askAi() }) { Text("Not here? Ask AI") }
-                Text(
-                    "Sends your question and document titles, not their contents.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-                )
+                if (viewModel.waiting.isNotEmpty()) TextButton(
+                    onClick = {
+                        viewModel.clearFoundSearch()
+                        viewModel.searchFound(viewModel.query)
+                        viewModel.screen = Screen.Found
+                    },
+                ) { Text("Look in the files you have not saved") }
+                if (viewModel.aiReady) {
+                    TextButton(onClick = { viewModel.askAi() }) { Text("Not here? Ask AI") }
+                    Text(
+                        "Sends your question and document titles, not their contents.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

@@ -7,11 +7,13 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,11 +25,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Checkbox
@@ -44,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,54 +59,178 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.anurag.dastavez.core.classify.Ownership
+import com.anurag.dastavez.core.search.FileSearch
 import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.name
 
 @Composable
 fun FoundScreen(viewModel: MainViewModel) {
-    var showUnsure by rememberSaveable { mutableStateOf(false) }
-    val groups = viewModel.recognized.groupBy { it.category }.toSortedMap()
+    BackHandler(enabled = viewModel.isSearchingFound) { viewModel.clearFoundSearch() }
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Phone scan")
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
-            item { if (viewModel.storageGranted) ScanPanel(viewModel) else AccessPanel(viewModel) }
-            if (viewModel.autoSaved.isNotEmpty()) item { AutoSavedPanel(viewModel) }
-            if (viewModel.offerNotifications) item { NotificationOffer(viewModel) }
-            if (groups.isNotEmpty()) item {
-                Text(
-                    if (viewModel.profile.isSet) "These still need your answer."
-                    else "Add your name in Settings, and clear matches will be saved for you.",
-                    Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        if (viewModel.waiting.isNotEmpty()) {
+            val categories = remember(viewModel.waiting) { choicesOf(viewModel.waiting.map { it.category.ifBlank { FileSearch.NOT_SORTED } }) }
+            val folders = remember(viewModel.waiting) { choicesOf(viewModel.waiting.map { folderOf(it) }).take(20) }
+            val category = viewModel.foundFilter.category
+            val types = remember(viewModel.waiting, category) {
+                choicesOf(viewModel.waiting.filter { category == null || it.category == category }.map { it.type })
             }
-            groups.forEach { (category, files) ->
-                item(key = "group-$category") { GroupHeader(viewModel, category, files) }
-                items(files, key = { it.path }) { file ->
-                    val question = viewModel.question(file)
-                    if (viewModel.profile.isSet || file.alternative.isNotBlank()) QuestionCard(viewModel, file, question)
-                    else FoundRow(viewModel, file, selectable = true)
-                }
-            }
-            if (viewModel.unsure.isNotEmpty()) {
-                item(key = "unsure") {
-                    Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Not sure (${viewModel.unsure.size})", style = MaterialTheme.typography.titleMedium)
-                            Text("Tap one to open it and choose where it goes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        TextButton(onClick = { showUnsure = !showUnsure }) { Text(if (showUnsure) "Hide" else "Show") }
-                    }
-                }
-                if (showUnsure) {
-                    items(viewModel.unsure, key = { it.path }) { file -> FoundRow(viewModel, file, selectable = false) }
-                    item { TextButton(onClick = { viewModel.ignore(viewModel.unsure.map { it.path }) }) { Text("Ignore all of these") } }
-                }
-            }
-            if (viewModel.storageGranted && viewModel.waiting.isEmpty() && viewModel.scanProgress == null && viewModel.lastScan > 0) {
-                item { EmptyMessage("All caught up", "New documents will appear here when they arrive.") }
+            SearchField(viewModel.foundQuery, "File name, category or words inside", viewModel::searchFound)
+            FilterRow(viewModel.foundFilter, viewModel::changeFoundFilter, categories, types, folders, offerMine = viewModel.profile.name.isNotBlank())
+        }
+        Box(Modifier.weight(1f)) { if (viewModel.isSearchingFound) FoundResults(viewModel) else FoundOverview(viewModel) }
+        if (viewModel.selected.isNotEmpty()) SelectionBar(viewModel)
+    }
+}
+
+private fun folderOf(file: FoundFileEntity) = file.path.substringBeforeLast('/').substringAfterLast('/')
+
+@Composable
+private fun FoundResults(viewModel: MainViewModel) {
+    val results = viewModel.foundResults
+    val paths = results.map { it.path }
+    val group = viewModel.foundGroup
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+        if (group != null) item(key = "group") {
+            Panel(Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                val color = MaterialTheme.colorScheme.onPrimaryContainer
+                Text(group.title, style = MaterialTheme.typography.titleMedium, color = color)
+                Text("All are selected. Untick the ones you want to keep, then tap Not needed.", style = MaterialTheme.typography.bodySmall, color = color)
             }
         }
-        if (viewModel.selected.isNotEmpty()) SelectionBar(viewModel)
+        if (results.isNotEmpty()) item(key = "count") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (results.size == 1) "1 file" else "${results.size} files", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { viewModel.toggle(paths) }) { Text(if (viewModel.selected.containsAll(paths)) "Select none" else "Select all") }
+            }
+        }
+        items(results, key = { it.path }) { file -> ResultRow(viewModel, file) }
+        if (results.isEmpty()) item(key = "empty") {
+            EmptyMessage("Nothing found", "This looks through files that are not saved yet. Try another word, or fewer filters.")
+        }
+    }
+}
+
+@Composable
+private fun ResultRow(viewModel: MainViewModel, file: FoundFileEntity) {
+    val known = file.category.isNotBlank()
+    Row(
+        Modifier.fillMaxWidth().clickable { viewModel.screen = Screen.Preview(file.path) }.padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Checkbox(file.path in viewModel.selected, { viewModel.toggle(listOf(file.path)) })
+        CategoryIcon(file.category, 40.dp)
+        Column(Modifier.weight(1f)) {
+            Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${if (known) file.title else FileSearch.NOT_SORTED} · ${folderOf(file)}",
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CleanUpCard(viewModel: MainViewModel) {
+    val count = viewModel.lookalikes.sumOf { it.paths.size }
+    SoftCard(Modifier.fillMaxWidth().padding(top = 14.dp), onClick = { viewModel.screen = Screen.CleanUp }) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconTile(Icons.Outlined.CleaningServices, MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text("Quick clean-up", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "$count files look alike. Answer them together.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.outline)
+        }
+    }
+}
+
+/** Groups of similar files. One answer settles a whole group, and it can be undone. */
+@Composable
+fun CleanUpScreen(viewModel: MainViewModel) {
+    val groups = viewModel.lookalikes
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Quick clean-up", onBack = { viewModel.screen = Screen.Found })
+        LazyColumn(
+            Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (groups.isEmpty()) item { EmptyMessage("Nothing to clean up", "No groups of similar files are left.") }
+            else item {
+                Text(
+                    "This only clears them from Tuck. The files stay on your phone. Papers with your name or vehicle number are never listed here.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            items(groups, key = { it.title }) { group ->
+                Panel {
+                    Text(group.title, style = MaterialTheme.typography.titleMedium)
+                    Column {
+                        group.paths.take(3).forEach { path ->
+                            Text(
+                                path.substringAfterLast('/'), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (group.paths.size > 3) Text(
+                            "and ${group.paths.size - 3} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ viewModel.ignore(group.paths) }, shape = MaterialTheme.shapes.small) { Text("None needed (${group.paths.size})") }
+                        FilledTonalButton({ viewModel.openGroup(group) }, shape = MaterialTheme.shapes.small) { Text("Look through") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoundOverview(viewModel: MainViewModel) {
+    var showUnsure by rememberSaveable { mutableStateOf(false) }
+    val groups = viewModel.recognized.groupBy { it.category }.toSortedMap()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+        item { if (viewModel.storageGranted) ScanPanel(viewModel) else AccessPanel(viewModel) }
+        if (viewModel.autoSaved.isNotEmpty()) item { AutoSavedPanel(viewModel) }
+        if (viewModel.offerNotifications) item { NotificationOffer(viewModel) }
+        if (viewModel.lookalikes.isNotEmpty()) item { CleanUpCard(viewModel) }
+        if (groups.isNotEmpty()) item {
+            Text(
+                if (viewModel.profile.isSet) "These still need your answer."
+                else "Add your name in Settings, and clear matches will be saved for you.",
+                Modifier.padding(top = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        groups.forEach { (category, files) ->
+            item(key = "group-$category") { GroupHeader(viewModel, category, files) }
+            items(files, key = { it.path }) { file ->
+                val question = viewModel.question(file)
+                if (viewModel.profile.isSet || file.alternative.isNotBlank()) QuestionCard(viewModel, file, question)
+                else FoundRow(viewModel, file, selectable = true)
+            }
+        }
+        if (viewModel.unsure.isNotEmpty()) {
+            item(key = "unsure") {
+                Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Not sure (${viewModel.unsure.size})", style = MaterialTheme.typography.titleMedium)
+                        Text("Tap one to open it and choose where it goes.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { showUnsure = !showUnsure }) { Text(if (showUnsure) "Hide" else "Show") }
+                }
+            }
+            if (showUnsure) {
+                items(viewModel.unsure, key = { it.path }) { file -> FoundRow(viewModel, file, selectable = false) }
+                item { TextButton(onClick = { viewModel.ignore(viewModel.unsure.map { it.path }) }) { Text("Ignore all of these") } }
+            }
+        }
+        if (viewModel.storageGranted && viewModel.waiting.isEmpty() && viewModel.scanProgress == null && viewModel.lastScan > 0) {
+            item { EmptyMessage("All caught up", "New documents will appear here when they arrive.") }
+        }
     }
 }
 
@@ -366,10 +497,32 @@ private fun FoundRow(viewModel: MainViewModel, file: FoundFileEntity, selectable
 
 @Composable
 private fun SelectionBar(viewModel: MainViewModel) {
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val count = viewModel.selected.size
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton({ viewModel.ignore(viewModel.selected.toList()) }, Modifier.weight(1f)) { Text("Ignore") }
-            Button({ viewModel.saveSelected() }, Modifier.weight(1f)) { Text("Save ${viewModel.selected.size}") }
+            OutlinedButton({ viewModel.ignore(viewModel.selected.toList()) }, Modifier.weight(1f)) { Text("Not needed ($count)", maxLines = 1) }
+            Button({ if (viewModel.selectionNeedsCategory) choosing = true else viewModel.saveSelected() }, Modifier.weight(1f)) { Text("Save ($count)", maxLines = 1) }
         }
     }
+    if (choosing) AlertDialog(
+        onDismissRequest = { choosing = false },
+        title = { Text("Where should they go?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("For files that Tuck did not recognize. The others keep their own category.", Modifier.padding(bottom = 8.dp))
+                viewModel.categories.forEach { category ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { choosing = false; viewModel.saveSelected(category) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        CategoryIcon(category, 36.dp)
+                        Text(category, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = { choosing = false }) { Text("Cancel") } },
+    )
 }

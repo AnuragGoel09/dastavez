@@ -22,17 +22,14 @@ class LocalSearch : DocumentSearch {
         rank(query, documents)
 
     fun rank(query: String, documents: List<SearchableDocument>): List<Long> {
-        val words = tokenize(query).filterNot { it in stopWords }
+        val words = Words.asked(query)
         if (words.isEmpty()) return emptyList()
         val exact = rank(words, documents, typos = false)
         return exact.ifEmpty { rank(words, documents, typos = true) }
     }
 
     private fun rank(words: List<String>, documents: List<SearchableDocument>, typos: Boolean): List<Long> {
-        val groups = words.map { word ->
-            val known = synonyms.filter { group -> group.any { it == word || (typos && similar(it, word)) } }.flatten()
-            known.toSet() + word
-        }
+        val groups = words.map { Words.meanings(it, typos) }
         return documents.map { it.id to score(it, groups, typos) }
             .filter { it.second > 0 }
             .sortedByDescending { it.second }
@@ -40,9 +37,9 @@ class LocalSearch : DocumentSearch {
     }
 
     private fun score(document: SearchableDocument, groups: List<Set<String>>, typos: Boolean): Int {
-        val title = tokenize("${document.title} ${document.type}")
-        val category = tokenize(document.category)
-        val text = tokenize(document.text).toSet()
+        val title = Words.split("${document.title} ${document.type}")
+        val category = Words.split(document.category)
+        val text = Words.split(document.text).toSet()
         val scores = groups.map { group ->
             when {
                 title.any { matches(it, group, typos) } -> 10
@@ -57,10 +54,19 @@ class LocalSearch : DocumentSearch {
 
     // Prefix matching from three letters, so results appear while typing.
     private fun matches(token: String, group: Set<String>, typos: Boolean = false) =
-        group.any { token == it || (it.length >= 3 && token.startsWith(it)) || (typos && similar(token, it)) }
+        group.any { token == it || (it.length >= 3 && token.startsWith(it)) || (typos && Words.similar(token, it)) }
+}
+
+/** What the user's words can mean. Shared by every search in the app. */
+internal object Words {
+    /** The words that matter. */
+    fun asked(query: String): List<String> = split(query).filterNot { it in stopWords }
+
+    fun meanings(word: String, typos: Boolean): Set<String> =
+        synonyms.filter { group -> group.any { it == word || (typos && similar(it, word)) } }.flatten().toSet() + word
 
     /** True when the words differ by one or two letters. Short words and numbers must match exactly. */
-    private fun similar(a: String, b: String): Boolean {
+    fun similar(a: String, b: String): Boolean {
         val shortest = minOf(a.length, b.length)
         if (shortest < 5 || a.any { it.isDigit() } || b.any { it.isDigit() }) return false
         val allowed = if (shortest >= 8) 2 else 1
@@ -77,26 +83,24 @@ class LocalSearch : DocumentSearch {
         return row[b.length] <= allowed
     }
 
-    private fun tokenize(value: String) = value.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    fun split(value: String) = value.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
 
-    private companion object {
-        val stopWords = setOf("my", "the", "a", "an", "of", "for", "show", "find", "me", "get", "where", "is", "document", "documents", "paper", "papers", "please", "to", "in")
-        val synonyms = listOf(
-            setOf("rc", "registration"),
-            setOf("dl", "licence", "license", "driving"),
-            setOf("bike", "motorcycle", "scooter"),
-            setOf("puc", "pollution"),
-            setOf("rent", "house", "flat", "lease", "home", "apartment"),
-            setOf("marksheet", "marks", "grade", "result"),
-            setOf("education", "degree", "college", "school"),
-            setOf("insurance", "policy"),
-            setOf("10", "10th", "tenth", "matric"),
-            setOf("12", "12th", "twelfth", "intermediate"),
-            setOf("resume", "cv", "biodata"),
-            setOf("aadhaar", "aadhar", "adhar", "adhaar"),
-            setOf("payslip", "salary"),
-        )
-    }
+    private val stopWords = setOf("my", "the", "a", "an", "of", "for", "show", "find", "me", "get", "where", "is", "document", "documents", "paper", "papers", "please", "to", "in")
+    private val synonyms = listOf(
+        setOf("rc", "registration"),
+        setOf("dl", "licence", "license", "driving"),
+        setOf("bike", "motorcycle", "scooter"),
+        setOf("puc", "pollution"),
+        setOf("rent", "house", "flat", "lease", "home", "apartment"),
+        setOf("marksheet", "marks", "grade", "result"),
+        setOf("education", "degree", "college", "school"),
+        setOf("insurance", "policy"),
+        setOf("10", "10th", "tenth", "matric"),
+        setOf("12", "12th", "twelfth", "intermediate"),
+        setOf("resume", "cv", "biodata"),
+        setOf("aadhaar", "aadhar", "adhar", "adhaar"),
+        setOf("payslip", "salary"),
+    )
 }
 
 /** For questions in the user's own words. Sends only titles and categories, never document text. */

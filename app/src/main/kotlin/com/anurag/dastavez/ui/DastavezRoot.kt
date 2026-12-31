@@ -49,7 +49,7 @@ fun DastavezRoot(viewModel: MainViewModel, unlocked: Boolean, onUnlock: () -> Un
 private fun parentOf(screen: Screen): Screen = when (screen) {
     is Screen.Viewer -> screen.from
     is Screen.Edit -> Screen.Viewer(screen.id, screen.from)
-    Screen.AutoSaved, is Screen.Preview -> Screen.Found
+    Screen.AutoSaved, Screen.CleanUp, is Screen.Preview -> Screen.Found
     is Screen.VehicleDetails -> Screen.Vehicles
     is Screen.VehicleEdit -> screen.from
     is Screen.VehicleCheck -> screen.from
@@ -75,7 +75,7 @@ private fun Content(viewModel: MainViewModel) {
     val isTab = screen == Screen.Home || screen == Screen.Vehicles || screen == Screen.Found || screen == Screen.Settings
     val settingUp = viewModel.setupStep != SetupStep.DONE // The first steps have their own Back.
     BackHandler(enabled = draft == null && !settingUp && screen != Screen.Home) { viewModel.screen = parentOf(screen) }
-    BackHandler(enabled = draft == null && screen == Screen.Home && viewModel.query.isNotEmpty()) { viewModel.search("") }
+    BackHandler(enabled = draft == null && screen == Screen.Home && viewModel.isSearching) { viewModel.clearSearch() }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0), // Each part below handles its own edges.
@@ -97,6 +97,7 @@ private fun Content(viewModel: MainViewModel) {
                     Screen.Found -> FoundScreen(viewModel)
                     Screen.Settings -> SettingsScreen(viewModel)
                     Screen.AutoSaved -> AutoSavedScreen(viewModel)
+                    Screen.CleanUp -> CleanUpScreen(viewModel)
                     is Screen.Preview -> PreviewScreen(viewModel, screen)
                     is Screen.Category -> CategoryScreen(viewModel, screen)
                     is Screen.VehicleCheck -> VehicleCheckScreen(viewModel, screen)
