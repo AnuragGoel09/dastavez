@@ -204,4 +204,10 @@ class FilesAndRulesTest {
     @Test fun anExpiryDateOnTheNextLineIsFound() {
         assertEquals("2040-03-08", ExpiryExtractor.find("Date of Expiry :\n\n08-03-2040").toString())
     }
+
+    @Test fun anRcDoesNotTakeTheDateOfItsInsurance() {
+        val wide = rc.replace(" : ", " ".repeat(40) + ": ")
+        assertEquals("2044-12-16", classify(wide)!!.expiry.toString())
+        assertEquals(null, classify(rc.replace("Fitness Certificate Valid upto : 16-Dec-2044", ""))!!.expiry)
+    }
 }

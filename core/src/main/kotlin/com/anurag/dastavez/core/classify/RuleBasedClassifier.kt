@@ -154,6 +154,7 @@ class RuleBasedClassifier : DocumentClassifier {
 
     private fun expiryOf(type: String, text: String): LocalDate? = when (type) {
         "Insurance", "Health Insurance" -> ExpiryExtractor.endOfPeriod(text) ?: ExpiryExtractor.find(text)
+        "RC" -> ExpiryExtractor.find(otherValidity.replace(text, " ")) // Not the dates of the insurance and PUC that it lists.
         in withExpiry -> ExpiryExtractor.find(text)
         else -> null
     }
@@ -173,6 +174,10 @@ class RuleBasedClassifier : DocumentClassifier {
         /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
         const val VERSION = 9
 
+        private val otherValidity = Regex(
+            "(insurance|\\bpucc?\\b)((?!fitness|tax up|regn?\\.? validity)[\\s\\S]){0,400}?valid(ity)?\\s*up\\s*to[^\\d]{0,80}\\d{1,2}[-/. ]\\w{2,9}[-/. ]\\d{4}",
+            RegexOption.IGNORE_CASE,
+        )
         private val digiLockerCodes = mapOf("rvcer" to "RC", "drvlc" to "Driving Licence", "pancr" to "PAN Card")
 
         /** Cards that other papers often mention as accepted proof. */
@@ -195,7 +200,8 @@ object ExpiryExtractor {
     private val named = Regex("(?:$PHRASE)[^\\d]{0,20}(\\d{1,2})[-/. ]([a-z]{3})[a-z]*[-/. ,]+(\\d{4})", RegexOption.IGNORE_CASE)
     private val months = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
-    fun find(text: String): LocalDate? {
+    fun find(paper: String): LocalDate? {
+        val text = paper.replace(Regex("\\s+"), " ") // Tables leave wide gaps between a label and its date.
         val dates = numeric.findAll(text).mapNotNull { date(it, it.groupValues[2].toInt()) } +
             named.findAll(text).mapNotNull { date(it, months.indexOf(it.groupValues[2].lowercase()) + 1) }
         return dates.maxOrNull()
