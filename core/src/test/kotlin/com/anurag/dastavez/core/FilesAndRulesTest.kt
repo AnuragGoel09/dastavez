@@ -178,4 +178,30 @@ class FilesAndRulesTest {
         assertEquals("PUC", classify("", "PUC.pdf")!!.type)
         assertEquals("PUC", classify("", "bike puc 2030.pdf")!!.type)
     }
+
+    private val rc = """
+        Registration Certificate of Vehicle
+        Registration Number : XX00AB0000 Vehicle Class : M-Cycle/Scooter
+        Fuel Type : PETROL Chasis Number : ABCDE12345FGH6789 Engine Number : AB12E3456789
+        Owner Name : TEST PERSON
+        Insurance Company : EXAMPLE Policy Number : 123/456 Valid upto : 14-Dec-2031
+        PUC Certificate Certificate Number : Valid upto : 16-Dec-2030
+        Fitness Certificate Valid upto : 16-Dec-2044
+    """
+
+    @Test fun anRcThatNamesItsInsurerIsStillAnRc() {
+        check(rc, "Bike", "RC")
+        assertEquals("2044-12-16", classify(rc)!!.expiry.toString())
+        check(rc.replace("Registration Certificate of Vehicle", "Form 23A"), "Bike", "RC")
+        check(policy + " Seating as per Registration Certificate. Owner name, cubic capacity", "Bike", "Insurance")
+    }
+
+    @Test fun digiLockerNamesAreExact() {
+        assertEquals("RC", classify("", "in.gov.transport-RVCER-XX00AB0000.pdf")!!.type)
+        assertEquals("Driving Licence", classify("", "in.gov.transport-DRVLC-XX00.pdf")!!.type)
+    }
+
+    @Test fun anExpiryDateOnTheNextLineIsFound() {
+        assertEquals("2040-03-08", ExpiryExtractor.find("Date of Expiry :\n\n08-03-2040").toString())
+    }
 }

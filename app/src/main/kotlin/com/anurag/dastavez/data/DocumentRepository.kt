@@ -230,13 +230,13 @@ class DocumentRepository(
     private suspend fun recheckSaved() {
         if (settings.savedCheckedWith == RuleBasedClassifier.VERSION) return
         for (document in dao.getAll()) {
-            val noExpiry = document.type == "Insurance" && document.expiryEpochDay == null
+            val noExpiry = document.type in setOf("Insurance", "RC", "Driving Licence") && document.expiryEpochDay == null
             val untouched = document.title == document.type || document.title == "${document.category} ${document.type}"
-            val mayBeWrong = untouched && (document.type in RuleBasedClassifier.idCards || document.type == "PUC")
+            val mayBeWrong = untouched && (document.type in RuleBasedClassifier.idCards || document.type == "PUC" || document.type == "Insurance")
             if (!noExpiry && !mayBeWrong) continue
             val now = rules.classify(input(document.text, document.title)) ?: continue
             if (now.type == document.type) {
-                if (noExpiry && now.expiry != null) dao.update(document.copy(expiryEpochDay = now.expiry?.toEpochDay()))
+                if (noExpiry && now.expiry != null && now.vehicleNumber == document.vehicleNumber) dao.update(document.copy(expiryEpochDay = now.expiry?.toEpochDay()))
                 continue
             }
             if (!mayBeWrong) continue

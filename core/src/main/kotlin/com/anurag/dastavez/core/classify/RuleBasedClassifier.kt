@@ -40,8 +40,15 @@ class RuleBasedClassifier : DocumentClassifier {
         Rule("Ticket", Categories.TRAVEL, "\\bpnr\\b|boarding pass|e-?ticket|electronic reservation slip", "passenger|berth|coach|boarding|\\bseat\\b"),
         // Forms and receipts list other papers as accepted proof, so they are checked before those papers.
         Rule("Passport Receipt", Categories.IDENTITY, "passport", "passport seva|application (ref|receipt)|appointment|\\barn\\b|acknowledge?ment|receipt", "application|appointment|receipt", isIdentity = true),
+        // An RC names its insurer, policy and PUC, so it comes before those. A policy names the RC too, but it says itself what it is.
+        Rule(
+            "RC", null,
+            "\\A(?![\\s\\S]*(certificate of insurance|policy schedule|period of insurance|tax invoice))" +
+                "([\\s\\S]{0,500}(registration certificate|certificate of registration)|[\\s\\S]*(registered owner|owner('s)? name|name of (the )?(registered )?owner))",
+            "chass?is|engine", "fuel|unladen|cubic capacity|registering authority|vehicle class", isIdentity = true,
+        ),
         // "Registration number" alone is not enough here: many papers that are not about vehicles have one.
-        Rule("Insurance", null, "insur", "policy", "chassis|engine (no|number)|motor insurance|vehicle insurance|two[ -]?wheeler|private car|own damage|third party (liability|premium)"),
+        Rule("Insurance", null, "insur", "policy", "chass?is|engine (no|number)|motor insurance|vehicle insurance|two[ -]?wheeler|private car|own damage|third party (liability|premium)"),
         // Insurance policies and service bills also mention this certificate, so it must be the title or come with test results.
         Rule("PUC", null, "pollution under control", "\\A[\\s\\S]{0,600}pollution under control|emission|\\bhc\\b|smoke|\\bpucc\\b|carbon monoxide|puc(c)? ?(no|number|code)|certificate (no|number|sl)|\\bco\\b"),
         Rule("Service Bill", null, "job ?card|service (invoice|bill|history)|labou?r charges", "vehicle|chassis|odometer|\\bkms?\\b"),
@@ -102,11 +109,17 @@ class RuleBasedClassifier : DocumentClassifier {
     override suspend fun classify(input: ClassificationInput): Classification? {
         val name = readableName(input)
         val listsProofs = listsAcceptedProofs(input.text)
-        val rule = textRules.firstOrNull { !(listsProofs && it.type in idCards) && it.matches(input.text) }
+        val rule = digiLockerRule(name) ?: textRules.firstOrNull { !(listsProofs && it.type in idCards) && it.matches(input.text) }
             ?: accessoryInvoice(input, name)
             ?: nameRules.firstOrNull { it.matches(name) }
             ?: return null
         return describe(rule.type, input, Classification.Source.RULES)
+    }
+
+    /** DigiLocker puts an exact code in the file name, such as in.gov.transport-RVCER. Nothing is more certain than that. */
+    private fun digiLockerRule(name: String): Rule? {
+        val type = digiLockerCodes.entries.firstOrNull { Regex("(?<![a-z])${it.key}(?![a-z])", RegexOption.IGNORE_CASE).containsMatchIn(name) }?.value
+        return textRules.firstOrNull { it.type == type }
     }
 
     /** An ID card names itself. A paper that names three or more kinds is a form or ticket that says which ones it accepts. */
@@ -158,7 +171,9 @@ class RuleBasedClassifier : DocumentClassifier {
 
     companion object {
         /** Raise this whenever the rules change, so files that were not recognized before are checked again. */
-        const val VERSION = 8
+        const val VERSION = 9
+
+        private val digiLockerCodes = mapOf("rvcer" to "RC", "drvlc" to "Driving Licence", "pancr" to "PAN Card")
 
         /** Cards that other papers often mention as accepted proof. */
         val idCards = setOf("Driving Licence", "Passport", "Voter ID", "PAN Card", "Aadhaar")
@@ -176,8 +191,8 @@ class RuleBasedClassifier : DocumentClassifier {
 object ExpiryExtractor {
     private const val PHRASE =
         "valid(?:ity)?\\s*(?:up\\s*to|upto|till|until|to)|expiry(?:\\s*date)?|expires(?:\\s*on)?|date of expiry|regn?\\.?\\s*validity"
-    private val numeric = Regex("(?:$PHRASE)[^\\d\\n]{0,20}(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{4})", RegexOption.IGNORE_CASE)
-    private val named = Regex("(?:$PHRASE)[^\\d\\n]{0,20}(\\d{1,2})[-/. ]([a-z]{3})[a-z]*[-/. ,]+(\\d{4})", RegexOption.IGNORE_CASE)
+    private val numeric = Regex("(?:$PHRASE)[^\\d]{0,20}(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{4})", RegexOption.IGNORE_CASE)
+    private val named = Regex("(?:$PHRASE)[^\\d]{0,20}(\\d{1,2})[-/. ]([a-z]{3})[a-z]*[-/. ,]+(\\d{4})", RegexOption.IGNORE_CASE)
     private val months = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
     fun find(text: String): LocalDate? {
