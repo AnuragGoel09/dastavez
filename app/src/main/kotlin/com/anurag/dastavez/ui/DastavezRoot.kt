@@ -31,6 +31,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -39,12 +41,39 @@ import com.anurag.dastavez.data.SetupStep
 
 @Composable
 fun DastavezRoot(viewModel: MainViewModel, unlocked: Boolean, onUnlock: () -> Unit) {
+    // Outside the lock, so that a list also keeps its place when the app was locked in between.
+    val holder = rememberSaveableStateHolder()
+    val places = remember(holder) { Places(holder) }
     DastavezTheme(viewModel.theme) {
         Surface(Modifier.fillMaxSize()) {
-            if (unlocked) Content(viewModel) else LockScreen(viewModel.profile.name.substringBefore(' '), onUnlock)
+            if (unlocked) Content(viewModel, places) else LockScreen(viewModel.profile.name.substringBefore(' '), onUnlock)
         }
     }
 }
+
+/**
+ * Remembers where each screen was scrolled to while another one covers it. A screen that was left for good starts fresh,
+ * or a form would show again what was typed into it last time.
+ */
+private class Places(private val holder: SaveableStateHolder) {
+    private val visited = mutableSetOf<String>()
+
+    @Composable
+    fun Keep(screen: Screen, content: @Composable () -> Unit) {
+        holder.SaveableStateProvider(screen.toString(), content)
+        LaunchedEffect(screen) {
+            val behind = generateSequence(screen) { if (isTab(it)) null else parentOf(it) }.take(10).map { it.toString() }.toSet()
+            visited.filter { it !in behind && it !in tabs }.forEach { holder.removeState(it); visited -= it }
+            visited += screen.toString()
+        }
+    }
+
+    private companion object {
+        val tabs = listOf(Screen.Home, Screen.Vehicles, Screen.Found, Screen.Settings).map { it.toString() }
+    }
+}
+
+private fun isTab(screen: Screen) = screen == Screen.Home || screen == Screen.Vehicles || screen == Screen.Found || screen == Screen.Settings
 
 private fun parentOf(screen: Screen): Screen = when (screen) {
     is Screen.Viewer -> screen.from
@@ -58,7 +87,7 @@ private fun parentOf(screen: Screen): Screen = when (screen) {
 }
 
 @Composable
-private fun Content(viewModel: MainViewModel) {
+private fun Content(viewModel: MainViewModel, places: Places) {
     val snackbar = remember { SnackbarHostState() }
     val notice = viewModel.notice
     LaunchedEffect(notice) {
@@ -72,7 +101,6 @@ private fun Content(viewModel: MainViewModel) {
     }
     val draft = viewModel.draft
     val screen = viewModel.screen
-    val isTab = screen == Screen.Home || screen == Screen.Vehicles || screen == Screen.Found || screen == Screen.Settings
     val settingUp = viewModel.setupStep != SetupStep.DONE // The first steps have their own Back.
     BackHandler(enabled = draft == null && !settingUp && screen != Screen.Home) { viewModel.screen = parentOf(screen) }
     BackHandler(enabled = draft == null && screen == Screen.Home && viewModel.isSearching) { viewModel.clearSearch() }
@@ -80,7 +108,7 @@ private fun Content(viewModel: MainViewModel) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0), // Each part below handles its own edges.
         snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = { if (draft == null && !settingUp && isTab) Tabs(viewModel, screen) },
+        bottomBar = { if (draft == null && !settingUp && isTab(screen)) Tabs(viewModel, screen) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             if (draft != null) {
@@ -88,22 +116,24 @@ private fun Content(viewModel: MainViewModel) {
             } else if (settingUp) {
                 SetupFlow(viewModel)
             } else {
-                when (screen) {
-                    Screen.Home -> HomeScreen(viewModel)
-                    Screen.Vehicles -> VehiclesScreen(viewModel)
-                    is Screen.VehicleDetails -> VehicleDetailsScreen(viewModel, screen)
-                    is Screen.VehicleEdit -> VehicleEditScreen(viewModel, screen)
-                    is Screen.SettingsPage -> SettingsPageScreen(viewModel, screen.group)
-                    Screen.Found -> FoundScreen(viewModel)
-                    Screen.Settings -> SettingsScreen(viewModel)
-                    Screen.AutoSaved -> AutoSavedScreen(viewModel)
-                    Screen.CleanUp -> CleanUpScreen(viewModel)
-                    is Screen.Preview -> PreviewScreen(viewModel, screen)
-                    is Screen.Category -> CategoryScreen(viewModel, screen)
-                    is Screen.VehicleCheck -> VehicleCheckScreen(viewModel, screen)
-                    is Screen.PackDetails -> PackScreen(viewModel, screen)
-                    is Screen.Viewer -> viewModel.documents.firstOrNull { it.id == screen.id }?.let { ViewerScreen(viewModel, it, screen) }
-                    is Screen.Edit -> viewModel.documents.firstOrNull { it.id == screen.id }?.let { EditScreen(viewModel, it, screen) }
+                places.Keep(screen) {
+                    when (screen) {
+                        Screen.Home -> HomeScreen(viewModel)
+                        Screen.Vehicles -> VehiclesScreen(viewModel)
+                        is Screen.VehicleDetails -> VehicleDetailsScreen(viewModel, screen)
+                        is Screen.VehicleEdit -> VehicleEditScreen(viewModel, screen)
+                        is Screen.SettingsPage -> SettingsPageScreen(viewModel, screen.group)
+                        Screen.Found -> FoundScreen(viewModel)
+                        Screen.Settings -> SettingsScreen(viewModel)
+                        Screen.AutoSaved -> AutoSavedScreen(viewModel)
+                        Screen.CleanUp -> CleanUpScreen(viewModel)
+                        is Screen.Preview -> PreviewScreen(viewModel, screen)
+                        is Screen.Category -> CategoryScreen(viewModel, screen)
+                        is Screen.VehicleCheck -> VehicleCheckScreen(viewModel, screen)
+                        is Screen.PackDetails -> PackScreen(viewModel, screen)
+                        is Screen.Viewer -> viewModel.documents.firstOrNull { it.id == screen.id }?.let { ViewerScreen(viewModel, it, screen) }
+                        is Screen.Edit -> viewModel.documents.firstOrNull { it.id == screen.id }?.let { EditScreen(viewModel, it, screen) }
+                    }
                 }
             }
         }

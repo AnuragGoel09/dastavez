@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -78,7 +81,12 @@ fun FoundScreen(viewModel: MainViewModel) {
             SearchField(viewModel.foundQuery, "File name, category or words inside", viewModel::searchFound)
             FilterRow(viewModel.foundFilter, viewModel::changeFoundFilter, categories, types, folders, offerMine = viewModel.profile.name.isNotBlank())
         }
-        Box(Modifier.weight(1f)) { if (viewModel.isSearchingFound) FoundResults(viewModel) else FoundOverview(viewModel) }
+        val overview = rememberLazyListState() // Kept here, so that a search in between does not lose the place.
+        Box(Modifier.weight(1f)) {
+            // Every new search starts at the top.
+            if (viewModel.isSearchingFound) key(viewModel.foundQuery, viewModel.foundFilter, viewModel.foundGroup?.title) { FoundResults(viewModel) }
+            else FoundOverview(viewModel, overview)
+        }
         if (viewModel.selected.isNotEmpty()) SelectionBar(viewModel)
     }
 }
@@ -190,10 +198,10 @@ fun CleanUpScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun FoundOverview(viewModel: MainViewModel) {
+private fun FoundOverview(viewModel: MainViewModel, list: LazyListState) {
     var showUnsure by rememberSaveable { mutableStateOf(false) }
     val groups = viewModel.recognized.groupBy { it.category }.toSortedMap()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
         item { if (viewModel.storageGranted) ScanPanel(viewModel) else AccessPanel(viewModel) }
         if (viewModel.autoSaved.isNotEmpty()) item { AutoSavedPanel(viewModel) }
         if (viewModel.offerNotifications) item { NotificationOffer(viewModel) }

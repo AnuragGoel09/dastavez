@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -90,16 +92,17 @@ fun HomeScreen(viewModel: MainViewModel) {
         val name = viewModel.profile.name.substringBefore(' ')
         ScreenHeader(if (name.isBlank()) "Tuck" else "Hi, $name") { AddButton { viewModel.wantFor(null); add() } }
         SearchBox(viewModel)
-        if (viewModel.isSearching) SearchResults(viewModel) else Overview(viewModel)
+        val overview = rememberLazyListState()
+        if (viewModel.isSearching) key(viewModel.query, viewModel.homeFilter) { SearchResults(viewModel) } else Overview(viewModel, overview)
     }
 }
 
 @Composable
-private fun Overview(viewModel: MainViewModel) {
+private fun Overview(viewModel: MainViewModel, list: LazyListState) {
     val documents = viewModel.papers
     val vehicles = viewModel.profile.vehicles
     val counts = documents.groupingBy { it.category }.eachCount()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding) {
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = listPadding) {
         if (vehicles.isNotEmpty()) item(key = "vehicles") { VehicleCarousel(viewModel, vehicles) }
         else if (!viewModel.noVehicle) item(key = "vehicles") { AddVehiclePanel(viewModel) }
         if (viewModel.profile.name.isBlank()) item(key = "name") { AddNamePanel(viewModel) }
@@ -185,6 +188,9 @@ private fun CountBadge(count: Int, color: Color, modifier: Modifier) {
 private fun VehicleCarousel(viewModel: MainViewModel, vehicles: List<Vehicle>) = key(vehicles.map { it.number }) {
     val pager = rememberPagerState(initialPage = vehicles.indexOfFirst { it.number == viewModel.lastVehicle }.coerceAtLeast(0)) { vehicles.size }
     LaunchedEffect(pager) {
+        // Another vehicle may have been opened since this row was last on screen.
+        val last = vehicles.indexOfFirst { it.number == viewModel.lastVehicle }
+        if (last >= 0 && last != pager.currentPage) pager.scrollToPage(last)
         snapshotFlow { pager.settledPage }.collect { page -> vehicles.getOrNull(page)?.let { viewModel.rememberVehicle(it.number) } }
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -11,6 +12,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -176,6 +178,32 @@ class EveryScreenTest {
         phone.waitUntil(15_000) { phone.onAllNodes(hasText("Undo")).fetchSemanticsNodes().isNotEmpty() }
         phone.runOnUiThread { viewModel.notice?.let(viewModel::undo) }
         phone.waitUntil(15_000) { viewModel.waiting.size == 6 }
+    }
+
+    @Test
+    fun aListKeepsItsPlaceWhileAFileIsOpen() {
+        app.settings.profile = OwnerProfile("Test Person", emptyList())
+        (10..49).forEach { found("file $it.pdf", FoundFileEntity.SUGGESTED, "Paper $it", "Work", "Resume") }
+        open()
+        phone.waitUntil(15_000) { viewModel.waiting.size == 40 }
+        show(Screen.Found)
+        phone.onNode(hasScrollToIndexAction()).performScrollToIndex(25)
+        phone.waitForIdle()
+        val seen = (10..49).map { "Paper $it" }.filter { phone.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("Nothing to compare", seen.isNotEmpty() && seen.size < 40)
+        show(Screen.Preview("/sdcard/Download/file 30.pdf"))
+        show(Screen.Found)
+        assertEquals(seen, (10..49).map { "Paper $it" }.filter { phone.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+    }
+
+    @Test
+    fun aFormStartsEmptyTheNextTime() {
+        open()
+        show(Screen.VehicleEdit(null, Screen.Vehicles))
+        phone.onAllNodes(hasSetTextAction())[0].performTextInput("XX00")
+        show(Screen.Vehicles)
+        show(Screen.VehicleEdit(null, Screen.Vehicles))
+        phone.onNodeWithText("XX00").assertDoesNotExist()
     }
 
     @Test

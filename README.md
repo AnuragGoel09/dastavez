@@ -12,7 +12,7 @@ Raise `versionCode` and `versionName` in `app/build.gradle.kts` for each new one
 Before publishing, GitHub opens the app's main screens on a virtual phone (`EveryScreenTest`) and starts the real APK there
 (`.github/scripts/try-release.sh`). The scan, text reading and the on-phone model still need a try on a real phone.
 
-## What it does (0.9.0)
+## What it does (0.9.1)
 
 - Without a PUC certificate, a vehicle check shows the PUC date that is printed on its RC
 
