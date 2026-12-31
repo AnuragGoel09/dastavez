@@ -54,6 +54,13 @@ object ScanScheduler {
         )
     }
 
+    /** A quiet check once the running one is done. */
+    fun scanAfterThis(context: Context) {
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            NOW, ExistingWorkPolicy.APPEND_OR_REPLACE, OneTimeWorkRequestBuilder<ScanWorker>().setInputData(mode(ScanWorker.OPEN)).build(),
+        )
+    }
+
     /** Also sends expiry reminders, so it runs even when file watching is off. */
     fun startRegularCheck(context: Context) {
         val request = PeriodicWorkRequestBuilder<ScanWorker>(6, TimeUnit.HOURS)

@@ -107,6 +107,7 @@ private fun Overview(viewModel: MainViewModel, list: LazyListState) {
         else if (!viewModel.noVehicle) item(key = "vehicles") { AddVehiclePanel(viewModel) }
         if (viewModel.profile.name.isBlank()) item(key = "name") { AddNamePanel(viewModel) }
         if (viewModel.offerNotifications) item(key = "notifications") { NotificationOffer(viewModel) }
+        if (viewModel.offerModel) item(key = "recognition") { RecognitionOffer(viewModel) }
         if (viewModel.recognized.isNotEmpty()) item { AnswerCard(viewModel) }
         item { Box(Modifier.height(10.dp)) }
         items(viewModel.categories.chunked(4)) { names -> // The counts match what each category lists.
@@ -172,6 +173,16 @@ private fun AddVehiclePanel(viewModel: MainViewModel) = Panel(Modifier.padding(b
 private fun AddNamePanel(viewModel: MainViewModel) = Panel(Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
     Text("Add your name, so papers that carry it can be saved for you.", color = MaterialTheme.colorScheme.onPrimaryContainer)
     Button(onClick = { viewModel.screen = Screen.SettingsPage(SettingsGroup.YOU) }) { Text("Add my name") }
+}
+
+/** For people who left it off during setup, or who used Tuck before setup offered it. */
+@Composable
+private fun RecognitionOffer(viewModel: MainViewModel) = Panel(Modifier.padding(top = 12.dp)) {
+    RecognitionPitch()
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button({ viewModel.answerModelOffer(download = true) }, shape = MaterialTheme.shapes.small) { Text("Download") }
+        TextButton(onClick = { viewModel.answerModelOffer(download = false) }) { Text("Not now") }
+    }
 }
 
 @Composable

@@ -40,6 +40,11 @@ class AppSettings(context: Context) {
         get() = preferences.getBoolean("notificationsOffered", false)
         set(value) = preferences.edit().putBoolean("notificationsOffered", value).apply()
 
+    /** Smarter recognition is offered once, during setup or on Home. */
+    var modelOffered: Boolean
+        get() = preferences.getBoolean("modelOffered", false)
+        set(value) = preferences.edit().putBoolean("modelOffered", value).apply()
+
     var lockAfterSeconds: Int
         get() = preferences.getInt("lockAfter", 60)
         set(value) = preferences.edit().putInt("lockAfter", value).apply()

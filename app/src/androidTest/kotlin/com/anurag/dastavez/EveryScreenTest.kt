@@ -4,14 +4,18 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,6 +27,7 @@ import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.SetupStep
 import com.anurag.dastavez.data.ThemeChoice
+import com.anurag.dastavez.model.ModelState
 import com.anurag.dastavez.ui.DastavezRoot
 import com.anurag.dastavez.ui.MainViewModel
 import com.anurag.dastavez.ui.Screen
@@ -52,6 +57,8 @@ class EveryScreenTest {
         app.settings.profile = OwnerProfile("", emptyList())
         app.settings.setupStep = SetupStep.DONE
         app.settings.noVehicle = false
+        app.settings.modelOffered = false
+        app.modelStore.delete()
         app.settings.theme = ThemeChoice.LIGHT
     }
 
@@ -153,6 +160,34 @@ class EveryScreenTest {
         waitFor("Hi, Test")
         assertEquals(SetupStep.DONE, app.settings.setupStep)
         assertEquals("Test Person", app.settings.profile.name)
+    }
+
+    @Test
+    fun smarterRecognitionIsOfferedDuringSetup() {
+        app.settings.setupStep = SetupStep.FIND
+        open()
+        waitFor("find your papers")
+        phone.onNodeWithText("Smarter recognition").performScrollTo().assertIsDisplayed()
+        phone.onNode(isToggleable()).assertIsOff().performClick().assertIsOn()
+        phone.onNodeWithText("add papers myself", substring = true).assertIsDisplayed().performClick()
+        phone.waitUntil(15_000) { viewModel.modelState !is ModelState.NotDownloaded }
+        assertTrue(app.settings.modelOffered)
+        show(Screen.SettingsPage(SettingsGroup.ADVANCED)) // Waiting or downloading.
+        phone.runOnUiThread { viewModel.deleteModel() }
+        phone.waitUntil(15_000) { viewModel.modelState is ModelState.NotDownloaded }
+    }
+
+    @Test
+    fun homeOffersSmarterRecognitionOnlyOnce() {
+        val papers = fillApp()
+        open()
+        phone.waitUntil(15_000) { viewModel.documents.size == papers.size }
+        waitFor("Smarter recognition")
+        phone.onNodeWithText("Not now").performScrollTo().performClick()
+        phone.waitForIdle()
+        phone.onNodeWithText("Smarter recognition").assertDoesNotExist()
+        assertTrue(viewModel.modelState is ModelState.NotDownloaded)
+        assertTrue(app.settings.modelOffered)
     }
 
     @Test

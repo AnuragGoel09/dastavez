@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -41,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -193,9 +196,10 @@ private fun VehiclesStep(viewModel: MainViewModel, onBack: () -> Unit) {
 @Composable
 private fun FindStep(viewModel: MainViewModel, onBack: () -> Unit) {
     var asked by rememberSaveable { mutableStateOf(false) }
+    var smarter by rememberSaveable { mutableStateOf(false) }
     val allow = rememberFileAccess(viewModel)
     // Back from Android's settings page with the switch turned on.
-    LaunchedEffect(viewModel.storageGranted, asked) { if (asked && viewModel.storageGranted) viewModel.finishSetup(scan = true) }
+    LaunchedEffect(viewModel.storageGranted, asked) { if (asked && viewModel.storageGranted) viewModel.finishSetup(scan = true, smarter) }
     StepPage(
         3, "Let Tuck find your papers", "It looks through these places and saves the papers that are yours.", onBack,
         footer = {
@@ -203,13 +207,18 @@ private fun FindStep(viewModel: MainViewModel, onBack: () -> Unit) {
                 asked = true
                 if (!viewModel.storageGranted) allow()
             }
-            QuietButton("I’ll add papers myself") { viewModel.finishSetup(scan = false) }
+            QuietButton("I’ll add papers myself") { viewModel.finishSetup(scan = false, smarter) }
         },
     ) {
         Panel {
             Place(Icons.Outlined.Folder, "Downloads", MaterialTheme.colorScheme.primary)
             Place(Icons.Outlined.PhoneAndroid, "WhatsApp documents", MaterialTheme.colorScheme.tertiary)
             Place(Icons.Outlined.Description, "Other folders", Color(0xFFC65A11))
+        }
+        if (viewModel.phoneHasEnoughMemory) SoftCard(Modifier.fillMaxWidth()) {
+            Box(Modifier.toggleable(smarter, role = Role.Switch) { smarter = it }.padding(16.dp)) {
+                RecognitionPitch { Switch(smarter, onCheckedChange = null) }
+            }
         }
         Note(Icons.Outlined.VerifiedUser, "Your files are read on this phone and never moved or changed.")
         if (!viewModel.storageGranted) Note(Icons.Outlined.Tune, "Android asks for access to all files next. Turn it on for Tuck, then come back here.")

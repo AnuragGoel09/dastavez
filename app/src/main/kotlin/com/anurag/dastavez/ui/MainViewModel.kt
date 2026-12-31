@@ -51,6 +51,7 @@ import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.SetupStep
 import com.anurag.dastavez.data.ThemeChoice
 import com.anurag.dastavez.data.name
+import com.anurag.dastavez.model.ModelState
 import com.anurag.dastavez.scan.Notifications
 import com.anurag.dastavez.scan.ScanProgress
 import com.anurag.dastavez.scan.ScanScheduler
@@ -110,6 +111,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     var setupStep by mutableStateOf(app.settings.setupStep); private set
     var noVehicle by mutableStateOf(app.settings.noVehicle); private set
     var lockAfterSeconds by mutableStateOf(app.settings.lockAfterSeconds); private set
+    private var modelOffered by mutableStateOf(app.settings.modelOffered)
     private var notificationsOffered by mutableStateOf(app.settings.notificationsOffered)
     var storageGranted by mutableStateOf(StorageAccess.granted(app.context)); private set
     var notificationsOn by mutableStateOf(Notifications.allowed(app.context)); private set
@@ -259,8 +261,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     fun setName(name: String) = applyProfile(profile.copy(name = name.trim()))
 
-    fun finishSetup(scan: Boolean) {
+    fun finishSetup(scan: Boolean, smarter: Boolean) {
         goToStep(SetupStep.DONE)
+        if (smarter) answerModelOffer(download = true)
         screen = if (scan) Screen.Found else Screen.Home
         if (documents.isNotEmpty()) matchPapers(null) // From a restored backup.
         if (scan) startScan()
@@ -572,7 +575,21 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     // The on-phone model
 
-    fun downloadModel() = app.modelStore.startDownload()
+    /** Only once there are papers to sort, and never together with the question about notifications. */
+    val offerModel: Boolean
+        get() = modelState is ModelState.NotDownloaded && !modelOffered && !offerNotifications && scanProgress == null &&
+            (lastScan > 0 || documents.isNotEmpty()) && phoneHasEnoughMemory
+
+    fun answerModelOffer(download: Boolean) {
+        modelOffered = true
+        app.settings.modelOffered = true
+        if (download) {
+            downloadModel()
+            message = "Smarter recognition downloads on Wi-Fi. You can keep using Tuck."
+        }
+    }
+
+    fun downloadModel(anyNetwork: Boolean = false) = app.modelStore.startDownload(anyNetwork)
 
     fun useModel(on: Boolean) {
         viewModelScope.launch { if (on) app.meaningModel.turnOn() else app.meaningModel.turnOff() }

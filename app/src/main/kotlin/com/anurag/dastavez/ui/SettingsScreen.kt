@@ -310,7 +310,14 @@ private fun RecognitionPanel(viewModel: MainViewModel) {
             style = MaterialTheme.typography.bodyMedium, color = quiet,
         )
         when (val state = viewModel.modelState) {
-            is ModelState.NotDownloaded -> Button(onClick = viewModel::downloadModel) { Text("Download (165 MB)") }
+            is ModelState.NotDownloaded -> Button(onClick = { viewModel.downloadModel() }) { Text("Download (165 MB)") }
+            is ModelState.Waiting -> {
+                Text(if (state.forWifi) "Waiting for Wi-Fi. It starts by itself." else "Waiting for the internet. It starts by itself.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.forWifi) OutlinedButton(onClick = { viewModel.downloadModel(anyNetwork = true) }) { Text("Use mobile data") }
+                    TextButton(onClick = viewModel::deleteModel) { Text("Cancel") }
+                }
+            }
             is ModelState.Downloading -> {
                 Text(if (state.percent == 0) "Starting the download…" else "Downloading: ${state.percent}%")
                 LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
@@ -318,7 +325,7 @@ private fun RecognitionPanel(viewModel: MainViewModel) {
             }
             is ModelState.Failed -> {
                 Text(state.reason, color = MaterialTheme.colorScheme.error)
-                Button(onClick = viewModel::downloadModel) { Text("Try again") }
+                Button(onClick = { viewModel.downloadModel() }) { Text("Try again") }
             }
             is ModelState.Ready -> {
                 SwitchRow("Use the model", "Papers waiting in Scan are sorted again when you change this.", viewModel.modelOn, viewModel::useModel)

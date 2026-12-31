@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -118,6 +119,22 @@ fun IconTile(icon: ImageVector, color: Color, size: Dp = 44.dp) {
         Modifier.size(size).clip(RoundedCornerShape(size * 0.32f)).background(color.copy(alpha = 0.13f)),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, null, Modifier.size(size * 0.5f), tint = color) }
+}
+
+/** What the on-phone model is for, in the same words wherever it is offered. */
+@Composable
+fun RecognitionPitch(end: @Composable () -> Unit = {}) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        IconTile(Icons.Outlined.AutoAwesome, MaterialTheme.colorScheme.primary)
+        Column(Modifier.weight(1f)) {
+            Text("Smarter recognition", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "AI on your phone helps tell papers apart. One 165 MB download on Wi-Fi, then it works offline.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        end()
+    }
 }
 
 @Composable

@@ -14,6 +14,7 @@ import androidx.work.WorkerParameters
 import com.anurag.dastavez.DastavezApp
 import com.anurag.dastavez.core.meaning.TextEmbedder
 import com.anurag.dastavez.diagnostics.CrashGuard
+import com.anurag.dastavez.scan.ScanScheduler
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -33,6 +34,8 @@ import kotlin.coroutines.coroutineContext
 
 sealed interface ModelState {
     data object NotDownloaded : ModelState
+    /** Asked for, but there is no suitable connection yet. It starts by itself. */
+    data class Waiting(val forWifi: Boolean) : ModelState
     data class Downloading(val percent: Int) : ModelState
     data class Failed(val reason: String) : ModelState
     data object Ready : ModelState
@@ -46,8 +49,17 @@ class ModelStore(private val context: Context) {
     private val partial = File(directory, "download.part")
     val cacheDirectory: File get() = File(context.cacheDir, "model").apply { mkdirs() }
 
-    private val mutableState = MutableStateFlow(if (isReady) ModelState.Ready else ModelState.NotDownloaded)
+    private val mutableState = MutableStateFlow(stateAtRest())
     val state: StateFlow<ModelState> = mutableState.asStateFlow()
+
+    private val downloading = Mutex()
+
+    /** What to show while nothing is being downloaded. A download that was asked for survives a restart of the app. */
+    private fun stateAtRest(): ModelState = when {
+        isReady -> ModelState.Ready
+        preferences.contains(FOR_WIFI) -> ModelState.Waiting(preferences.getBoolean(FOR_WIFI, true))
+        else -> ModelState.NotDownloaded
+    }
 
     val isReady: Boolean get() = preferences.getBoolean("verified", false) && file.length() == SIZE
 
@@ -59,13 +71,16 @@ class ModelStore(private val context: Context) {
             return memory.totalMem > 2_800_000_000L
         }
 
-    fun startDownload() {
-        mutableState.value = ModelState.Downloading(0)
+    /** Waits for Wi-Fi, unless the user chose [anyNetwork]. */
+    fun startDownload(anyNetwork: Boolean = false) {
+        preferences.edit().putBoolean(FOR_WIFI, !anyNetwork).apply()
+        mutableState.value = stateAtRest()
+        val network = if (anyNetwork) NetworkType.CONNECTED else NetworkType.UNMETERED
         val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresStorageNotLow(true).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network).setRequiresStorageNotLow(true).build())
             .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK, if (anyNetwork) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
     }
 
     fun delete() {
@@ -77,8 +92,15 @@ class ModelStore(private val context: Context) {
     }
 
     /** Continues a download that was interrupted. */
-    internal suspend fun download() = withContext(Dispatchers.IO) {
+    internal suspend fun download() = downloading.withLock { withContext(Dispatchers.IO) { fetchAndCheck() } }
+
+    private suspend fun fetchAndCheck() {
+        if (isReady) {
+            mutableState.value = ModelState.Ready
+            return
+        }
         directory.mkdirs()
+        mutableState.value = ModelState.Downloading((partial.length().coerceAtMost(SIZE) * 100 / SIZE).toInt())
         if (partial.length() > SIZE) partial.delete()
         if (partial.length() < SIZE) fetchRest()
         if (sha256(partial) != SHA256) {
@@ -87,12 +109,18 @@ class ModelStore(private val context: Context) {
         }
         file.delete()
         if (!partial.renameTo(file)) throw IOException("Could not store the model.")
-        preferences.edit().putBoolean("verified", true).apply()
+        preferences.edit().putBoolean("verified", true).remove(FOR_WIFI).apply()
         mutableState.value = ModelState.Ready
     }
 
     internal fun failed(reason: String) {
+        preferences.edit().remove(FOR_WIFI).apply()
         mutableState.value = ModelState.Failed(reason)
+    }
+
+    /** Wi-Fi went away, or the user cancelled. */
+    internal fun stopped() {
+        mutableState.value = stateAtRest()
     }
 
     private suspend fun fetchRest() {
@@ -140,6 +168,7 @@ class ModelStore(private val context: Context) {
 
     companion object {
         private const val WORK = "model-download"
+        private const val FOR_WIFI = "forWifi"
         const val SIZE = 164_626_432L
         // A fixed revision and checksum: the file can never change without an app update.
         private const val SHA256 = "2d079ee2f6f066b1f368e8d7c819f55214eaef1d0513b312321901f30ab286fb"
@@ -154,9 +183,17 @@ class ModelDownloadWorker(context: Context, parameters: WorkerParameters) : Coro
         return try {
             app.modelStore.download()
             app.meaningModel.turnOn()
+            // Papers found while this was downloading are sorted again, also when the app is closed or a scan is still running.
+            if (app.settings.lastScan > 0 || app.scanner.progress.value != null) ScanScheduler.scanAfterThis(applicationContext)
             Result.success()
+        } catch (e: CancellationException) {
+            app.modelStore.stopped()
+            throw e
         } catch (e: IOException) {
-            if (runAttemptCount < 4) return Result.retry()
+            if (isStopped || runAttemptCount < 4) {
+                app.modelStore.stopped()
+                return Result.retry()
+            }
             app.modelStore.failed(e.message ?: "The model could not be downloaded.")
             Result.failure()
         }

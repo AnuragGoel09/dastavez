@@ -13,8 +13,8 @@ android {
         applicationId = "com.anurag.dastavez"
         minSdk = 28
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.9.1"
+        versionCode = 22
+        versionName = "0.9.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Phones, plus the virtual phone that runs the tests.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
