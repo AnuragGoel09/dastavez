@@ -209,43 +209,6 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     private var withMyName = emptySet<String>()
     private var foundSearch: Job? = null
 
-    init {
-        viewModelScope.launch {
-            app.repository.documents.combine(hidden) { all, gone -> all.filter { it.id !in gone } }.collect {
-                documents = it
-                autoSavedIds = app.settings.autoSaved
-                stacks = try {
-                    withContext(Dispatchers.Default) { stack(it) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyMap() // Papers are then listed one by one, which is better than not at all.
-                }
-            }
-        }
-        viewModelScope.launch {
-            app.repository.waiting.conflate().collect { items ->
-                answerQuestions(items)
-                waiting = items
-                waitingLoaded = true
-                updateFound()
-                val paths = items.map { it.path }.toSet()
-                selected = selected.filter { it in paths }.toSet()
-                if (scanProgress != null) delay(500) // A scan changes the list all the time. Not every step needs a new picture.
-            }
-        }
-        if (app.guard.crashed) message = "Tuck closed unexpectedly last time. See Settings, Advanced."
-        viewModelScope.launch { app.scanner.progress.collect { scanProgress = it } }
-        viewModelScope.launch { app.modelStore.state.collect { modelState = it } }
-        viewModelScope.launch {
-            app.meaningModel.on.collect {
-                val changed = modelOn != it
-                modelOn = it
-                if (changed && storageGranted && lastScan > 0) ScanScheduler.scanNow(app.context) // Sorts the waiting files again.
-            }
-        }
-    }
-
     // Problems
 
     val scansPaused: Boolean get() = app.guard.scansPaused
@@ -886,6 +849,44 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
                 busy = null
             }
             next() // Continue with files that arrived in the meantime.
+        }
+    }
+
+    // Must stay below every property. These start at once, and a fast answer would otherwise find a later property still empty.
+    init {
+        viewModelScope.launch {
+            app.repository.documents.combine(hidden) { all, gone -> all.filter { it.id !in gone } }.collect {
+                documents = it
+                autoSavedIds = app.settings.autoSaved
+                stacks = try {
+                    withContext(Dispatchers.Default) { stack(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyMap() // Papers are then listed one by one, which is better than not at all.
+                }
+            }
+        }
+        viewModelScope.launch {
+            app.repository.waiting.conflate().collect { items ->
+                answerQuestions(items)
+                waiting = items
+                waitingLoaded = true
+                updateFound()
+                val paths = items.map { it.path }.toSet()
+                selected = selected.filter { it in paths }.toSet()
+                if (scanProgress != null) delay(500) // A scan changes the list all the time. Not every step needs a new picture.
+            }
+        }
+        if (app.guard.crashed) message = "Tuck closed unexpectedly last time. See Settings, Advanced."
+        viewModelScope.launch { app.scanner.progress.collect { scanProgress = it } }
+        viewModelScope.launch { app.modelStore.state.collect { modelState = it } }
+        viewModelScope.launch {
+            app.meaningModel.on.collect {
+                val changed = modelOn != it
+                modelOn = it
+                if (changed && storageGranted && lastScan > 0) ScanScheduler.scanNow(app.context) // Sorts the waiting files again.
+            }
         }
     }
 

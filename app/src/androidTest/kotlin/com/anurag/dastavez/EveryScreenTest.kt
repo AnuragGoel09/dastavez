@@ -3,7 +3,10 @@ package com.anurag.dastavez
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -231,8 +235,15 @@ class EveryScreenTest {
         phone.onNodeWithText("Ask Tuck").performScrollTo().performClick()
         waitFor("Which papers expire this year?")
         phone.onNode(hasSetTextAction()).performTextInput("Where is my degree?")
-        phone.onNodeWithContentDescription("Ask").performClick()
-        phone.waitUntil(60_000) { viewModel.asked.singleOrNull()?.problem != null }
+        phone.onNodeWithContentDescription("Ask").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        phone.waitForIdle()
+        assertEquals("The button did not send the question", 1, viewModel.asked.size)
+        try {
+            phone.waitUntil(60_000) { !viewModel.isAsking }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("The question never ended: ${viewModel.asked}", e)
+        }
+        assertTrue("It should fail without a service: ${viewModel.asked}", viewModel.asked.single().problem != null)
         phone.onNodeWithText("Where is my degree?").assertIsDisplayed()
         phone.runOnUiThread { viewModel.clearQuestions() }
         waitFor("Which papers expire this year?")

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -107,7 +109,10 @@ private fun Content(viewModel: MainViewModel, places: Places) {
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0), // Each part below handles its own edges.
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            // On Ask Tuck it stays clear of the question field and its button.
+            SnackbarHost(snackbar, if (screen == Screen.Ask) Modifier.navigationBarsPadding().imePadding().padding(bottom = 96.dp) else Modifier)
+        },
         bottomBar = { if (draft == null && !settingUp && isTab(screen)) Tabs(viewModel, screen) },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
