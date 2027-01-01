@@ -62,6 +62,7 @@ class EveryScreenTest {
         app.settings.noVehicle = false
         app.settings.modelOffered = false
         app.modelStore.delete()
+        app.context.getSharedPreferences("ai", 0).edit().clear().commit() // No test inherits the address or account of another.
         app.aiSettings.providerId = AiSettings.OFF
         app.aiSettings.sortsPapers = false
         app.settings.theme = ThemeChoice.LIGHT
