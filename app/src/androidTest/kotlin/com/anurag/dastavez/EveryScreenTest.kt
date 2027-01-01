@@ -2,7 +2,9 @@ package com.anurag.dastavez
 
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,6 +20,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -80,6 +83,16 @@ class EveryScreenTest {
 
     private fun waitFor(text: String) =
         phone.waitUntil(15_000) { phone.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitUntilVisible(text: String) {
+        fun visible() = try { phone.onNodeWithText(text).assertIsDisplayed(); true } catch (_: AssertionError) { false }
+        try {
+            phone.waitUntil(15_000) { visible() }
+        } catch (e: ComposeTimeoutException) {
+            val places = phone.onAllNodesWithText(text).fetchSemanticsNodes().map { "${it.boundsInRoot}, in the window ${it.boundsInWindow}" }
+            throw AssertionError("\"$text\" is not visible. It is at $places of ${phone.onRoot().fetchSemanticsNode().boundsInRoot}", e)
+        }
+    }
 
     private fun show(screen: Screen) {
         phone.runOnUiThread { viewModel.screen = screen }
@@ -225,6 +238,10 @@ class EveryScreenTest {
         app.settings.noVehicle = true
         app.settings.modelOffered = true
         paper("Degree", "Degree Certificate", "Education")
+        phone.runOnUiThread { // The same window as in the real app, so the keyboard moves the page in the same way.
+            phone.activity.enableEdgeToEdge()
+            phone.activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
         open()
         phone.waitUntil(15_000) { viewModel.documents.size == 1 }
         phone.onNodeWithText("Ask Tuck").assertDoesNotExist()
@@ -244,7 +261,7 @@ class EveryScreenTest {
             throw AssertionError("The question never ended: ${viewModel.asked}", e)
         }
         assertTrue("It should fail without a service: ${viewModel.asked}", viewModel.asked.single().problem != null)
-        phone.onNodeWithText("Where is my degree?").assertIsDisplayed()
+        waitUntilVisible("Where is my degree?") // The keyboard needs a moment to close.
         phone.runOnUiThread { viewModel.clearQuestions() }
         waitFor("Which papers expire this year?")
     }

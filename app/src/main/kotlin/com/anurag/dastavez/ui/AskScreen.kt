@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -136,11 +137,13 @@ private fun Step(step: AgentStep) = Row(verticalAlignment = Alignment.CenterVert
 @Composable
 private fun QuestionField(viewModel: MainViewModel) {
     var text by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     val ready = text.isNotBlank() && !viewModel.isAsking
     fun send() {
         if (!ready) return
         viewModel.ask(text)
         text = ""
+        focus.clearFocus() // Closes the keyboard, which would cover half of the answer.
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 12.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
