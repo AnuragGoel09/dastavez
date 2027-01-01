@@ -20,11 +20,17 @@ object OpenAiCompatibleProviderFactory : AiProviderFactory {
 }
 
 /** ADAPTER: maps [AiRequest] to the chat completions format. */
-class OpenAiCompatibleProvider(private val config: AiConfig, private val http: HttpClient) : AiProvider {
+class OpenAiCompatibleProvider(
+    private val config: AiConfig,
+    private val http: HttpClient,
+    private val name: String = "The AI service",
+    /** Its name differs between services and models, so it is only sent where it is known. */
+    private val limitField: String? = null,
+) : AiProvider {
     override suspend fun generate(request: AiRequest): String {
-        // The token limit is left out because its field name differs between services and models.
         val body = buildJsonObject {
             put("model", config.model)
+            limitField?.let { put(it, request.maxOutputTokens) }
             putJsonArray("messages") {
                 addJsonObject { put("role", "system"); put("content", request.system) }
                 addJsonObject { put("role", "user"); put("content", request.prompt) }
@@ -34,13 +40,13 @@ class OpenAiCompatibleProvider(private val config: AiConfig, private val http: H
             url = "${config.baseUrl.trimEnd('/')}/chat/completions",
             headers = mapOf("Authorization" to "Bearer ${config.apiKey}"),
             body = body.toString(),
-        ).requireSuccess("The AI service")
+        ).requireSuccess(name)
         val text = try {
             Json.parseToJsonElement(response).jsonObject["choices"]?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull
         } catch (e: IllegalArgumentException) {
-            throw AiException("The AI service sent an answer the app could not read.", e)
+            throw AiException("$name sent an answer the app could not read.", e)
         }
-        return text?.takeIf { it.isNotBlank() } ?: throw AiException("The AI service sent an empty answer.")
+        return text?.takeIf { it.isNotBlank() } ?: throw AiException("$name sent an empty answer.")
     }
 }

@@ -20,7 +20,7 @@ import com.anurag.dastavez.core.meaning.Confidence
 import com.anurag.dastavez.core.meaning.Judge
 import com.anurag.dastavez.core.meaning.Judgement
 import com.anurag.dastavez.core.meaning.MeaningLabels
-import com.anurag.dastavez.model.MeaningModel
+import com.anurag.dastavez.model.Recognition
 import java.io.File
 import java.io.IOException
 import java.time.LocalDate
@@ -56,7 +56,7 @@ class DocumentRepository(
     private val judge: Judge,
     private val aiOnly: ClassifierChain,
     private val settings: AppSettings,
-    private val model: MeaningModel,
+    private val recognition: Recognition,
 ) {
     private val rules = RuleBasedClassifier()
 
@@ -167,7 +167,7 @@ class DocumentRepository(
         val judgement = judgementOf(item, input)
         val match = judgement.classification ?: return@withLock null
         val owner = OwnerMatcher.check(match, item.text, profile)
-        if (!Judge.maySaveAlone(judgement, owner, settings.autoSaveLevel, model.isUsable, input.existingCategories)) return@withLock null
+        if (!Judge.maySaveAlone(judgement, owner, settings.autoSaveLevel, recognition.inUse, input.existingCategories)) return@withLock null
         try {
             val draft = prepare(item)
             val id = save(draft, match.title, match.category, match.type, match.expiry, match.vehicleNumber)
@@ -188,36 +188,51 @@ class DocumentRepository(
         )
     }
 
-    suspend fun judge(text: String, fileName: String): Judgement = judge.judge(input(text, fileName))
+    /** Judges found files together and remembers which ones still need the second opinion. */
+    suspend fun judge(items: List<FoundFileEntity>): List<FoundFileEntity> {
+        val judgements = judge.judgeAll(items.map { input(it.text, it.name) })
+        val (later, done) = items.indices.partition { judgements[it].pending }
+        val before = settings.unjudged
+        val after = before - done.map { items[it].path }.toSet() + later.map { items[it].path }
+        if (after != before) settings.unjudged = after
+        return items.mapIndexed { index, item -> item.sorted(judgements[index]) }
+    }
 
     /**
-     * Sorts the waiting files again when the rules improved, or the model was turned on or off.
+     * Sorts the waiting files again when the rules improved, or someone else gives the second opinion now.
+     * Otherwise only files that the AI service has not seen yet are shown to it.
      * Phones stop long work in the background, so finished files are remembered and the next round continues from there.
      */
     private suspend fun recheckWaiting(onProgress: (Int, Int) -> Unit) {
-        val current = "${RuleBasedClassifier.VERSION}-${model.isUsable}"
-        if (settings.sortedWith == current) return
-        val onlyRulesChanged = settings.sortedWith.substringAfter('-', "") == "${model.isUsable}"
-        if (settings.resortingFor != current) {
+        val second = recognition.id
+        val current = "${RuleBasedClassifier.VERSION}-$second"
+        val everything = settings.sortedWith != current
+        val missed = settings.unjudged
+        if (!everything && (missed.isEmpty() || !recognition.canAskService)) return
+        val onlyRulesChanged = settings.sortedWith.substringAfter('-', "") == second
+        if (everything && settings.resortingFor != current) {
             settings.resorted = emptySet()
             settings.resortingFor = current
         }
-        val done = settings.resorted.toMutableSet()
-        val waiting = found.pathsWithStatus(FoundFileEntity.UNSURE) + found.pathsWithStatus(FoundFileEntity.SUGGESTED)
-        waiting.forEachIndexed { index, path ->
+        val done = if (everything) settings.resorted.toMutableSet() else mutableSetOf()
+        val waiting = (found.pathsWithStatus(FoundFileEntity.UNSURE) + found.pathsWithStatus(FoundFileEntity.SUGGESTED)).filter { everything || it in missed }
+        for (group in waiting.filter { it !in done }.chunked(recognition.groupSize)) {
             coroutineContext.ensureActive()
-            onProgress(index, waiting.size)
-            if (path in done) return@forEachIndexed
-            found.find(path)?.let { item ->
-                // The model is slow. When the rules still say the same, its earlier opinion holds.
+            onProgress(waiting.count { it in done }, waiting.size)
+            val items = group.mapNotNull { found.find(it) }.filter { item ->
+                // A second opinion is slow. When the rules still say the same, its earlier answer holds.
                 val before = if (item.source == Classification.Source.RULES.name) item.type else null
-                val sameAnswer = onlyRulesChanged && rules.classify(input(item.text, item.name))?.type == before
-                if (!sameAnswer) found.put(item.sorted(judge(item.text, item.name)))
+                val sameAnswer = onlyRulesChanged && item.path !in missed && rules.classify(input(item.text, item.name))?.type == before
+                !sameAnswer
             }
-            done += path
-            if (done.size % 10 == 0) settings.resorted = done
+            judge(items).forEach { found.put(it) }
+            done += group
+            if (everything && (done.size % 10 == 0 || group.size > 1)) settings.resorted = done
+            if (!everything && !recognition.canAskService) return // It failed again. The rest waits for the next scan.
         }
-        settings.sortedWith = "${RuleBasedClassifier.VERSION}-${model.isUsable}" // The model may have failed meanwhile.
+        settings.unjudged = settings.unjudged.intersect(waiting.toSet()) // Without files that were saved or removed.
+        if (!everything) return
+        settings.sortedWith = "${RuleBasedClassifier.VERSION}-${recognition.id}" // The model may have failed meanwhile.
         settings.resorted = emptySet()
         settings.resortingFor = ""
     }

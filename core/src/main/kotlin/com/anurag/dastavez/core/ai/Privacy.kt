@@ -25,6 +25,12 @@ object Redactor {
         Regex("""\+?\d(?:[ -]?\d){8,}""") to "[NUMBER]",
     )
 
+    /** Hides the user's own name. Short parts, such as initials, would hide ordinary words too. */
+    fun hideName(text: String, name: String): String =
+        name.split(Regex("[^\\p{L}]+")).filter { it.length >= 3 }.fold(text) { current, part ->
+            Regex("(?<!\\p{L})${Regex.escape(part)}(?!\\p{L})", RegexOption.IGNORE_CASE).replace(current, "[NAME]")
+        }
+
     fun redact(text: String): String =
         patterns.fold(text) { current, (regex, label) -> regex.replace(current, label) }
 }

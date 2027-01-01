@@ -12,7 +12,10 @@ Raise `versionCode` and `versionName` in `app/build.gradle.kts` for each new one
 Before publishing, GitHub opens the app's main screens on a virtual phone (`EveryScreenTest`) and starts the real APK there
 (`.github/scripts/try-release.sh`). The scan, text reading and the on-phone model still need a try on a real phone.
 
-## What it does (0.9.2)
+## What it does (0.9.3)
+
+- Your own AI service can recognize papers in a scan instead of the model on the phone. Five papers share one request, two requests
+  run side by side, and after an error or a used-up limit Tuck carries on with its rules and asks again later
 
 - Smarter recognition is offered during the first steps and once on Home. It downloads on Wi-Fi in the background, and
   papers that are still waiting are then sorted again. Phones with little memory are not offered it
@@ -55,7 +58,7 @@ Before publishing, GitHub opens the app's main screens on a virtual phone (`Ever
 - Edit details, star, share, zoom, expiry reminders, screen lock
 - Encrypted backup and restore
 
-A scan only reads files. It never moves, changes or deletes them, and never uses cloud AI by itself.
+A scan only reads files. It never moves, changes or deletes them, and uses an AI service only when you set one up.
 Text is read from Latin script only: 5 pages when you add a file, 3 pages in a scan.
 
 ## Not built yet
@@ -105,6 +108,14 @@ In the repo's Settings > Secrets and variables > Actions, add `KEYSTORE_BASE64` 
 It then appears in Settings. For services with an OpenAI-style API, no code is needed: choose
 "OpenAI-compatible" and enter the address and model.
 
+`AiSorter` turns any provider into the second opinion for scans. `PAPERS_PER_REQUEST` and `REQUESTS_AT_ONCE` are at its end.
+`Recognition` is the one place that chooses between the AI service, the model on the phone and the rules alone.
+
+### Cloudflare Workers AI
+
+In Settings > Advanced > AI, choose "Cloudflare Workers AI" and enter the API token, the account ID and a model.
+The default model works on the free plan. Another model is only another name in the Model field.
+
 ## Licences
 
 The model is licensed under Apache 2.0. The Inter typeface is bundled under the SIL Open Font License. See `licenses/Inter.txt`.
@@ -115,11 +126,13 @@ The model is licensed under Apache 2.0. The Inter typeface is bundled under the 
   The app says so under Settings > About and privacy, which Google's terms ask for.
 - The on-phone model is downloaded once from Hugging Face, pinned to one revision and checked by SHA-256.
   After that it works offline, and document text never leaves the phone for it.
-- Your name and vehicle numbers are stored only on the phone and are never sent to AI.
-- A scan never sends anything to AI. "Suggest with AI" does so for one document, when you tap it.
-- AI is off by default. Once on, unrecognized documents you add yourself are sent for a suggestion. The API key is entered in Settings and encrypted with Android Keystore.
+- Your name and vehicle numbers from Settings are stored only on the phone.
+- Without an AI service, a scan sends nothing. With one, and "Sort scanned papers with it" on, a scan sends the file name and the first
+  1,500 characters of each paper. The file itself is never sent. Papers that the rules know as ID cards are left out.
+  The user's own name and known ID formats are hidden first. Other people's names and addresses are not.
+- AI is off by default. Once on, still unrecognized documents you add yourself are sent for a suggestion. The API key is entered in Settings and encrypted with Android Keystore.
   Never put a key in the code.
-- Documents the rules recognize are never sent to AI, nor is text with common ID wording, or an Aadhaar or PAN number.
+- For that suggestion, text with common ID wording, or an Aadhaar or PAN number, is not sent.
 - For other documents, known ID formats, phone numbers, emails and labelled birth dates are masked.
   Names and addresses are not.
 - "Ask AI" sends the question plus document titles, categories and types, but no document text.

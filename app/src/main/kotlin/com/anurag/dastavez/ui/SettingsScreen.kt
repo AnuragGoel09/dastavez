@@ -165,7 +165,7 @@ private fun AboutPanels() {
     }
     InfoPanel(
         "Your papers stay here",
-        "They are kept in this app’s private storage on this phone. There is no account and no server, and nobody else can see them, the maker of Tuck included. " +
+        "They are kept in this app’s private storage on this phone. There is no Tuck account and no Tuck server, and nobody else can see them, the maker of Tuck included. " +
             "Uninstalling the app deletes its copies, so make a backup first.",
     )
     InfoPanel(
@@ -173,8 +173,8 @@ private fun AboutPanels() {
         "• Reading text: Google’s ML Kit reads your papers on this phone and does not send them anywhere. It does send Google technical data about its own use, " +
             "such as the phone model, app version, speed and errors.\n" +
             "• Smarter recognition: only if you download it. The model comes from Hugging Face once and then works offline.\n" +
-            "• AI: off until you turn it on with your own key. The text of some papers then goes to the service you chose, with ID numbers masked. " +
-            "Papers recognized as IDs are not sent.",
+            "• AI: off until you turn it on with your own key. The start of each paper’s text then goes to the service you chose, also during a scan " +
+            "unless you turn that off. Your name and ID numbers are hidden, and papers recognized as ID cards are not sent.",
     )
     InfoPanel(
         "Please check important papers yourself",
@@ -306,10 +306,14 @@ private fun RecognitionPanel(viewModel: MainViewModel) {
     Panel {
         Text("Smarter recognition", style = MaterialTheme.typography.titleMedium)
         Text(
-            "A small model on this phone gives a second opinion on what each paper is. It works offline and sends nothing anywhere.",
+            if (viewModel.sortsWithAi) "AI gives a second opinion on what each paper is."
+            else "A small model on this phone gives a second opinion on what each paper is. It works offline and sends nothing anywhere.",
             style = MaterialTheme.typography.bodyMedium, color = quiet,
         )
-        when (val state = viewModel.modelState) {
+        if (viewModel.sortsWithAi) {
+            Text("Your AI service does this now, so the model on this phone is not used.")
+            if (viewModel.modelState is ModelState.Ready) TextButton(onClick = viewModel::deleteModel) { Text("Delete the model (165 MB)") }
+        } else when (val state = viewModel.modelState) {
             is ModelState.NotDownloaded -> Button(onClick = { viewModel.downloadModel() }) { Text("Download (165 MB)") }
             is ModelState.Waiting -> {
                 Text(if (state.forWifi) "Waiting for Wi-Fi. It starts by itself." else "Waiting for the internet. It starts by itself.")
@@ -332,7 +336,8 @@ private fun RecognitionPanel(viewModel: MainViewModel) {
                 TextButton(onClick = viewModel::deleteModel) { Text("Delete the model") }
             }
         }
-        if (viewModel.modelHadProblem && !viewModel.modelOn) {
+        if (viewModel.sortsWithAi) Unit
+        else if (viewModel.modelHadProblem && !viewModel.modelOn) {
             Text("The model stopped working on this phone, so it was turned off. The app works without it.", color = MaterialTheme.colorScheme.error)
         } else if (!viewModel.phoneHasEnoughMemory) {
             Text("This phone has little memory, so the model may be slow or stop.", color = MaterialTheme.colorScheme.error)
@@ -433,12 +438,14 @@ private fun PasswordDialog(title: String, text: String, isNew: Boolean, onCancel
 private fun AiPanel(viewModel: MainViewModel) {
     var id by remember { mutableStateOf(viewModel.activeProviderId) }
     var config by remember(id) { mutableStateOf(viewModel.config(id)) }
+    var sort by remember { mutableStateOf(viewModel.sortChoice) }
+    val factory = viewModel.providers.firstOrNull { it.id == id }
+    val hint = factory?.modelHint.orEmpty()
     Panel {
         Text("AI (optional)", style = MaterialTheme.typography.titleMedium)
         Text(
-            "When on, a document you add that the app does not recognize is sent to this provider for a suggestion. " +
-                "Recognized documents, and text with ID wording or numbers, stay on your phone. Phone scans never use AI unless you tap Suggest with AI. " +
-                "Names and addresses are not hidden.",
+            "Uses your own account at an AI service to recognize papers and to answer searches. " +
+                "Only text is sent, never the file. ID cards stay on this phone, and your name, ID numbers and phone numbers are hidden. Addresses and other people’s names are not.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         ProviderOption("Off", id == AiSettings.OFF) { id = AiSettings.OFF }
@@ -448,17 +455,27 @@ private fun AiPanel(viewModel: MainViewModel) {
                 value = config.apiKey, onValueChange = { config = config.copy(apiKey = it) }, modifier = Modifier.fillMaxWidth(),
                 label = { Text("API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             )
-            OutlinedTextField(config.model, { config = config.copy(model = it) }, Modifier.fillMaxWidth(), label = { Text("Model") }, singleLine = true)
+            if (factory?.needsAccount == true) {
+                OutlinedTextField(config.account, { config = config.copy(account = it) }, Modifier.fillMaxWidth(), label = { Text("Account ID") }, singleLine = true)
+            }
+            OutlinedTextField(
+                config.model, { config = config.copy(model = it) }, Modifier.fillMaxWidth(), label = { Text("Model") }, singleLine = true,
+                supportingText = if (hint.isBlank()) null else ({ Text(hint) }),
+            )
             OutlinedTextField(config.baseUrl, { config = config.copy(baseUrl = it) }, Modifier.fillMaxWidth(), label = { Text("Address") }, singleLine = true)
+            SwitchRow("Sort scanned papers with it", "Sends the start of each paper’s text, a few papers at a time.", sort) { sort = it }
+            viewModel.aiProblem?.let {
+                Text("$it Tuck uses its own rules until then, and asks again later. Save to try now.", color = MaterialTheme.colorScheme.error)
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { viewModel.saveAi(id, config.trimmed()) }) { Text("Save") }
+            Button(onClick = { viewModel.saveAi(id, config.trimmed(), sort) }) { Text("Save") }
             if (id != AiSettings.OFF) OutlinedButton(onClick = { viewModel.testAi(id, config.trimmed()) }) { Text("Test") }
         }
     }
 }
 
-private fun AiConfig.trimmed() = AiConfig(apiKey.trim(), model.trim(), baseUrl.trim())
+private fun AiConfig.trimmed() = AiConfig(apiKey.trim(), model.trim(), baseUrl.trim(), account.trim())
 
 @Composable
 private fun ProviderOption(label: String, selected: Boolean, onSelect: () -> Unit) {

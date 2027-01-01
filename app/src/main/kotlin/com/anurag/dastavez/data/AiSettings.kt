@@ -21,7 +21,17 @@ class AiSettings(context: Context, private val registry: AiProviderRegistry) {
 
     var providerId: String
         get() = preferences.getString("provider", OFF) ?: OFF
-        set(value) = preferences.edit().putString("provider", value).apply()
+        set(value) {
+            preferences.edit().putString("provider", value).apply()
+            active = null
+        }
+
+    /** The service also gives the second opinion on scanned papers. Off until the user saves a service. */
+    var sortsPapers: Boolean
+        get() = preferences.getBoolean("sorts", false)
+        set(value) = preferences.edit().putBoolean("sorts", value).apply()
+
+    val isNew: Boolean get() = !preferences.contains("sorts")
 
     fun config(id: String): AiConfig {
         val factory = registry.find(id)
@@ -29,6 +39,7 @@ class AiSettings(context: Context, private val registry: AiProviderRegistry) {
             apiKey = preferences.getString("$id.key", null)?.let(secrets::decrypt).orEmpty(),
             model = preferences.getString("$id.model", null) ?: factory?.defaultModel.orEmpty(),
             baseUrl = preferences.getString("$id.url", null) ?: factory?.defaultBaseUrl.orEmpty(),
+            account = preferences.getString("$id.account", null).orEmpty(),
         )
     }
 
@@ -37,11 +48,17 @@ class AiSettings(context: Context, private val registry: AiProviderRegistry) {
             .putString("$id.key", if (config.apiKey.isBlank()) null else secrets.encrypt(config.apiKey.trim()))
             .putString("$id.model", config.model.trim())
             .putString("$id.url", config.baseUrl.trim())
+            .putString("$id.account", config.account.trim())
             .apply()
+        active = null
     }
 
     /** Null when AI is off or not set up. */
-    fun activeProvider(): AiProvider? = providerId.let { registry.create(it, config(it)) }
+    fun activeProvider(): AiProvider? = (active ?: Active(providerId.let { registry.create(it, config(it)) }).also { active = it }).provider
+
+    /** Reading the key from the Keystore is slow, and a scan asks for the provider for every paper. */
+    private class Active(val provider: AiProvider?)
+    @Volatile private var active: Active? = null
 
     companion object {
         const val OFF = "off"

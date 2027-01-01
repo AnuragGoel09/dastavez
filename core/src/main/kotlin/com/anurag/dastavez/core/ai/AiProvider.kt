@@ -7,7 +7,8 @@ data class AiRequest(
     val maxOutputTokens: Int = 2048,
 )
 
-class AiException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** [status] is the service's HTTP answer. Null when it could not be reached. */
+class AiException(message: String, cause: Throwable? = null, val status: Int? = null) : Exception(message, cause)
 
 /**
  * STRATEGY: everything the app needs from any AI vendor.
@@ -22,6 +23,8 @@ data class AiConfig(
     val apiKey: String,
     val model: String,
     val baseUrl: String,
+    /** Only for services that put an account in their address. */
+    val account: String = "",
 )
 
 /** FACTORY: describes a vendor to the settings screen and builds its [AiProvider]. */
@@ -30,13 +33,24 @@ interface AiProviderFactory {
     val displayName: String
     val defaultModel: String
     val defaultBaseUrl: String
+
+    /** True when the address holds [ACCOUNT], so the settings screen asks for it. */
+    val needsAccount: Boolean get() = ACCOUNT in defaultBaseUrl
+
+    /** One line under the model field, for example which models are free. */
+    val modelHint: String get() = ""
     fun create(config: AiConfig, http: HttpClient): AiProvider
+
+    companion object {
+        const val ACCOUNT = "{account}"
+    }
 }
 
 /** REGISTRY: the single place that knows which vendors exist. */
 class AiProviderRegistry(
     private val http: HttpClient,
     val factories: List<AiProviderFactory> = listOf(
+        CloudflareProviderFactory,
         GeminiProviderFactory,
         OpenAiCompatibleProviderFactory,
         // Add a new vendor here.
@@ -53,6 +67,8 @@ class AiProviderRegistry(
         val factory = find(id) ?: return null
         if (config.apiKey.isBlank() || config.model.isBlank()) return null
         if (!config.baseUrl.startsWith("https://")) return null
-        return RedactingAiProvider(factory.create(config, http))
+        if (AiProviderFactory.ACCOUNT in config.baseUrl && !config.account.matches(Regex("[\\w-]+"))) return null
+        val address = config.baseUrl.replace(AiProviderFactory.ACCOUNT, config.account)
+        return RedactingAiProvider(factory.create(config.copy(baseUrl = address), http))
     }
 }

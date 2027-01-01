@@ -47,7 +47,7 @@ class CrashGuard(private val context: Context) {
         crashed = fresh?.any { it.isCrash() } ?: (mark != null || (javaCrash.exists() && javaCrash.lastModified() > seen))
         badFile = if (crashed && mark == Work.READING.name) preferences.getString(DETAIL, null) else null
         // Some phones report running out of memory only as "stopped by the system". While the model works, that counts.
-        modelCrashed = mark == Work.MODEL.name && (crashed || fresh.orEmpty().any { it.wasStopped() })
+        modelCrashed = mark == Work.MODEL.name && (crashed || fresh.orEmpty().any { it.wasStopped() || it.ranOutOfMemory() })
         badFile?.let { preferences.edit().putString(SKIPPED, it.substringAfterLast('/')).apply() }
         val lately = System.currentTimeMillis() - 15 * 60_000
         if (exits != null && exits.count { it.timestamp > lately && it.isCrash() } >= 3) scansPaused = true
@@ -104,7 +104,7 @@ class CrashGuard(private val context: Context) {
         appendLine("Tuck ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}")
         val format = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
         recentExits().orEmpty().forEach { exit ->
-            appendLine("${format.format(Date(exit.timestamp))}: ${exit.reasonName()} (memory ${exit.pss / 1024} MB) ${exit.description.orEmpty().take(300)}")
+            appendLine("${format.format(Date(exit.timestamp))}: ${exit.reasonName()} ${if (exit.ranOutOfMemory() && !exit.wasInUse()) "in the background, which is normal " else ""}(memory ${exit.pss / 1024} MB) ${exit.description.orEmpty().take(300)}")
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             recentExits().orEmpty().firstOrNull { it.reason == ApplicationExitInfo.REASON_ANR }?.let { exit ->
@@ -126,9 +126,15 @@ class CrashGuard(private val context: Context) {
 
     private fun ApplicationExitInfo.isCrash(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && reason in setOf(
         ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR,
-        ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
-        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
-    )
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE, ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
+    ) || (ranOutOfMemory() && wasInUse())
+
+    private fun ApplicationExitInfo.ranOutOfMemory(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && reason == ApplicationExitInfo.REASON_LOW_MEMORY
+
+    /** On screen, or in a scan with a notification. Android closes other apps all the time to make room, and that is no crash. */
+    private fun ApplicationExitInfo.wasInUse(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
 
     /** Also happens when the user swipes the app away, so it is not a crash by itself. */
     private fun ApplicationExitInfo.wasStopped(): Boolean =
@@ -138,7 +144,7 @@ class CrashGuard(private val context: Context) {
         ApplicationExitInfo.REASON_CRASH -> "app error"
         ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
         ApplicationExitInfo.REASON_ANR -> "not responding"
-        ApplicationExitInfo.REASON_LOW_MEMORY -> "phone ran out of memory"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "closed to free memory"
         ApplicationExitInfo.REASON_SIGNALED -> "stopped by the system (signal $status)"
         ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "used too much memory or battery"
         ApplicationExitInfo.REASON_USER_REQUESTED -> "closed by you"

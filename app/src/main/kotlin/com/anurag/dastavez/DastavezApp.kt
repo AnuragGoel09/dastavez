@@ -9,7 +9,6 @@ import com.anurag.dastavez.core.classify.AiClassifier
 import com.anurag.dastavez.core.classify.ClassifierChain
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.meaning.Judge
-import com.anurag.dastavez.core.meaning.MeaningClassifier
 import com.anurag.dastavez.core.search.AiSearch
 import com.anurag.dastavez.core.search.LocalSearch
 import com.anurag.dastavez.data.AiSettings
@@ -21,6 +20,7 @@ import com.anurag.dastavez.data.PageReader
 import com.anurag.dastavez.diagnostics.CrashGuard
 import com.anurag.dastavez.model.MeaningModel
 import com.anurag.dastavez.model.ModelStore
+import com.anurag.dastavez.model.Recognition
 import com.anurag.dastavez.scan.Notifications
 import com.anurag.dastavez.scan.PhoneScanner
 import com.anurag.dastavez.scan.ScanScheduler
@@ -51,6 +51,7 @@ class AppContainer(val context: Context, val guard: CrashGuard) {
     val pages = PageReader()
     val modelStore = ModelStore(context)
     val meaningModel = MeaningModel(context, modelStore, guard)
+    val recognition = Recognition(aiSettings, meaningModel) { settings.profile.name }
     val localSearch = LocalSearch()
     val aiSearch = AiSearch(aiSettings::activeProvider)
 
@@ -66,11 +67,11 @@ class AppContainer(val context: Context, val guard: CrashGuard) {
         found = database.foundFiles(),
         files = files,
         pages = pages,
-        judge = Judge(RuleBasedClassifier(), MeaningClassifier(meaningModel)),
+        judge = Judge(RuleBasedClassifier(), recognition),
         aiOnly = ClassifierChain(listOf(aiClassifier)),
         settings = settings,
-        model = meaningModel,
+        recognition = recognition,
     )
 
-    val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository, meaningModel, guard)
+    val scanner = PhoneScanner(database.documents(), database.foundFiles(), files, pages, settings, repository, recognition, meaningModel, guard)
 }

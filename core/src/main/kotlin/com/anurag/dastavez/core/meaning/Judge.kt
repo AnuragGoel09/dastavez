@@ -10,8 +10,16 @@ import com.anurag.dastavez.core.classify.RuleBasedClassifier
 
 enum class Confidence { STRONG, GOOD, WEAK }
 
-/** [alternative] is set when the rules and the model disagree, so the user can settle it. */
-data class Judgement(val classification: Classification?, val confidence: Confidence, val alternative: Classification? = null)
+/**
+ * [alternative] is set when the rules and the model disagree, so the user can settle it.
+ * [pending] means that the second opinion could not be asked. The rules decided alone for now.
+ */
+data class Judgement(
+    val classification: Classification?,
+    val confidence: Confidence,
+    val alternative: Classification? = null,
+    val pending: Boolean = false,
+)
 
 enum class AutoSaveLevel {
     /** The rules and the model must agree. */
@@ -25,11 +33,22 @@ enum class AutoSaveLevel {
 }
 
 /** Combines the exact rules with the model's sense of meaning. Works without the model too. */
-class Judge(private val rules: RuleBasedClassifier, private val meaning: MeaningClassifier) {
+class Judge(private val rules: RuleBasedClassifier, private val second: SecondOpinion) {
 
-    suspend fun judge(input: ClassificationInput): Judgement {
+    suspend fun judge(input: ClassificationInput): Judgement = judgeAll(listOf(input)).single()
+
+    /** Papers judged together share a request when the second opinion comes from an online service. */
+    suspend fun judgeAll(inputs: List<ClassificationInput>): List<Judgement> {
+        if (inputs.isEmpty()) return emptyList()
+        val opinions = second.rank(inputs)
+        return inputs.mapIndexed { index, input ->
+            val scores = opinions.getOrNull(index)
+            weigh(input, scores.orEmpty()).let { if (scores == null) it.copy(pending = true) else it }
+        }
+    }
+
+    private suspend fun weigh(input: ClassificationInput, scores: List<MeaningScore>): Judgement {
         val byRule = rules.classify(input)
-        val scores = meaning.rank(input.text, input.fileName)
         if (scores.isEmpty()) return Judgement(byRule, if (byRule == null) Confidence.WEAK else Confidence.GOOD)
 
         val best = scores.first()

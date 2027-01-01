@@ -23,6 +23,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.anurag.dastavez.core.classify.OwnerProfile
 import com.anurag.dastavez.core.classify.Vehicle
 import com.anurag.dastavez.core.packs.Packs
+import com.anurag.dastavez.data.AiSettings
 import com.anurag.dastavez.data.DocumentEntity
 import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.SetupStep
@@ -35,6 +36,7 @@ import com.anurag.dastavez.ui.SettingsGroup
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -59,6 +61,8 @@ class EveryScreenTest {
         app.settings.noVehicle = false
         app.settings.modelOffered = false
         app.modelStore.delete()
+        app.aiSettings.providerId = AiSettings.OFF
+        app.aiSettings.sortsPapers = false
         app.settings.theme = ThemeChoice.LIGHT
     }
 
@@ -188,6 +192,25 @@ class EveryScreenTest {
         phone.onNodeWithText("Smarter recognition").assertDoesNotExist()
         assertTrue(viewModel.modelState is ModelState.NotDownloaded)
         assertTrue(app.settings.modelOffered)
+    }
+
+    @Test
+    fun anAiServiceTakesOverFromTheModelOnThePhone() {
+        val papers = fillApp()
+        open()
+        phone.waitUntil(15_000) { viewModel.documents.size == papers.size }
+        val defaults = viewModel.config("cloudflare")
+        phone.runOnUiThread { viewModel.saveAi("cloudflare", defaults.copy(apiKey = "<API_KEY>"), sort = true) }
+        assertFalse("It needs an account too", viewModel.sortsWithAi)
+        phone.runOnUiThread { viewModel.saveAi("cloudflare", defaults.copy(apiKey = "<API_KEY>", account = "test"), sort = true) }
+        assertTrue(viewModel.sortsWithAi)
+        assertFalse(viewModel.offerModel)
+        assertEquals("ai/cloudflare/${defaults.model}", app.recognition.id)
+        show(Screen.SettingsPage(SettingsGroup.ADVANCED))
+        phone.onNodeWithText("Account ID").performScrollTo().assertIsDisplayed()
+        show(Screen.Found)
+        phone.runOnUiThread { viewModel.saveAi(AiSettings.OFF, defaults, sort = true) }
+        assertFalse(viewModel.sortsWithAi)
     }
 
     @Test

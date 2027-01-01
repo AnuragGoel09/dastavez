@@ -2,7 +2,6 @@ package com.anurag.dastavez.scan
 
 import android.os.Environment
 import android.util.Log
-import com.anurag.dastavez.core.classify.Classification
 import com.anurag.dastavez.core.classify.OwnerMatcher
 import com.anurag.dastavez.core.classify.Ownership
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
@@ -17,9 +16,10 @@ import com.anurag.dastavez.data.FileTypes
 import com.anurag.dastavez.data.FoundFileDao
 import com.anurag.dastavez.data.FoundFileEntity
 import com.anurag.dastavez.data.PageReader
-import com.anurag.dastavez.data.sorted
+import com.anurag.dastavez.data.name
 import com.anurag.dastavez.diagnostics.CrashGuard
 import com.anurag.dastavez.model.MeaningModel
+import com.anurag.dastavez.model.Recognition
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -43,7 +43,8 @@ data class ScanSummary(val saved: List<DocumentEntity>, val toCheck: List<FoundF
 /**
  * Finds documents on the phone and suggests where they belong. It only reads files.
  * Results are stored one by one, so an interrupted scan continues where it stopped.
- * Files are recognized on the phone, by the rules and the optional on-phone model. A scan never uses cloud AI.
+ * Files are read on the phone. The rules recognize them, with a second opinion from [Recognition]: the AI service that
+ * the user set up, or the model on the phone.
  */
 class PhoneScanner(
     private val documents: DocumentDao,
@@ -52,6 +53,7 @@ class PhoneScanner(
     private val pages: PageReader,
     private val settings: AppSettings,
     private val repository: DocumentRepository,
+    private val recognition: Recognition,
     private val model: MeaningModel,
     private val guard: CrashGuard,
 ) {
@@ -83,16 +85,36 @@ class PhoneScanner(
         val diff = ScanRules.diff(found.stamps().map { FileStamp(it.path, it.size, it.modified) }, current)
         val recognized = mutableListOf<FoundFileEntity>()
         val saved = repository.autoSave { done, total -> mutableProgress.value = ScanProgress(done, total, sorting = true) }.toMutableList() // Results of earlier, unfinished scans come first.
+        // Read files wait here until there are enough of them for one question to the AI service.
+        val unsorted = mutableListOf<FoundFileEntity>()
+        suspend fun sortNow() {
+            val group = unsorted.toList()
+            unsorted.clear()
+            val results = try {
+                repository.judge(group)
+            } catch (e: RuntimeException) {
+                if (e is CancellationException) throw e
+                Log.w("PhoneScanner", "Files could not be sorted", e)
+                group.map { it.copy(title = it.name.substringBeforeLast('.')) } // They stay under "Not sure".
+            }
+            for (result in results) {
+                found.put(result)
+                if (result.status != FoundFileEntity.SUGGESTED) continue
+                val document = repository.autoSave(result)
+                if (document != null) saved += document else recognized += result.copy(text = "")
+            }
+        }
         diff.toRead.forEachIndexed { index, stamp ->
             coroutineContext.ensureActive()
             // Counts files finished in earlier runs too, so reopening the app does not restart the number.
             mutableProgress.value = ScanProgress(current.size - diff.toRead.size + index, current.size)
             try {
-                val result = examine(stamp)
-                if (result.status == FoundFileEntity.SUGGESTED) {
-                    val document = repository.autoSave(result)
-                    if (document != null) saved += document else recognized += result.copy(text = "")
-                }
+                val file = File(stamp.path)
+                val hash = files.hash(file)
+                if (unsorted.any { it.sha256 == hash }) sortNow() // So that the second copy is seen as a copy.
+                val result = known(stamp, hash) ?: read(file, FoundFileEntity(stamp.path, stamp.size, stamp.modified, hash, FoundFileEntity.UNSURE))
+                if (result.status == FoundFileEntity.UNSURE && result.source == TO_SORT) unsorted += result.copy(source = "") else found.put(result)
+                if (unsorted.size >= recognition.groupSize) sortNow()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: IOException) {
@@ -103,6 +125,7 @@ class PhoneScanner(
                 found.put(FoundFileEntity(stamp.path, stamp.size, stamp.modified, "unreadable:${stamp.path}", FoundFileEntity.NOT_DOCUMENT))
             }
         }
+        if (unsorted.isNotEmpty()) sortNow()
         diff.gone.forEach { path ->
             val old = found.find(path) ?: return@forEach
             found.delete(path)
@@ -133,22 +156,19 @@ class PhoneScanner(
             .map { FileStamp(it.path, it.length(), it.lastModified()) }
             .toList()
 
-    private suspend fun examine(stamp: FileStamp): FoundFileEntity {
-        val file = File(stamp.path)
-        val hash = files.hash(file)
+    /** Null when this content was never seen before. */
+    private suspend fun known(stamp: FileStamp, hash: String): FoundFileEntity? {
         val base = FoundFileEntity(stamp.path, stamp.size, stamp.modified, hash, FoundFileEntity.UNSURE)
         val twin = found.findByHash(hash)?.takeIf { it.path != stamp.path }
-        val result = when {
+        return when {
             documents.findByHash(hash) != null -> base.copy(status = FoundFileEntity.SAVED)
             twin != null && File(twin.path).exists() -> base.copy(status = FoundFileEntity.DUPLICATE)
             twin != null -> { // Moved or renamed: keep what was already decided.
                 found.delete(twin.path)
                 twin.copy(path = stamp.path, size = stamp.size, modified = stamp.modified)
             }
-            else -> read(file, base)
+            else -> null
         }
-        found.put(result)
-        return result
     }
 
     private suspend fun read(file: File, base: FoundFileEntity): FoundFileEntity {
@@ -168,16 +188,15 @@ class PhoneScanner(
         } finally {
             guard.end()
         }
-        val judgement = repository.judge(text, file.name)
-        return when {
-            // An ordinary photo is only listed when the rules are sure that it shows a document.
-            FileTypes.isImage(file.extension) && judgement.classification?.source != Classification.Source.RULES ->
-                base.copy(status = FoundFileEntity.NOT_DOCUMENT)
-            else -> base.copy(text = text.take(MAX_FOUND_TEXT)).sorted(judgement)
+        // An ordinary photo is only listed when the rules are sure that it shows a document. No second opinion is needed for that.
+        if (FileTypes.isImage(file.extension) && rules.classify(repository.input(text, file.name)) == null) {
+            return base.copy(status = FoundFileEntity.NOT_DOCUMENT)
         }
+        return base.copy(text = text.take(MAX_FOUND_TEXT), source = TO_SORT)
     }
 
     private companion object {
+        const val TO_SORT = "to-sort" // Never stored.
         const val MAX_FOUND_TEXT = 20_000 // Many found files are kept in memory at once.
     }
 }

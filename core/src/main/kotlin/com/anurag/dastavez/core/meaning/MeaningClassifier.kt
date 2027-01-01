@@ -1,5 +1,7 @@
 package com.anurag.dastavez.core.meaning
 
+import com.anurag.dastavez.core.classify.ClassificationInput
+
 /** Turns text into numbers that stand for its meaning. Null when the model is unavailable. */
 fun interface TextEmbedder {
     suspend fun embed(text: String): FloatArray?
@@ -10,12 +12,23 @@ data class MeaningLabel(val type: String, val description: String, val category:
 
 data class MeaningScore(val label: MeaningLabel, val score: Float)
 
+/**
+ * STRATEGY: a second opinion next to the exact rules. It takes several papers at once, because an online service
+ * is then asked less often. The answer holds one list per paper, best match first. An empty list means "no opinion".
+ * Null means that it could not be asked right now, so the paper should be shown to it later.
+ */
+fun interface SecondOpinion {
+    suspend fun rank(papers: List<ClassificationInput>): List<List<MeaningScore>?>
+}
+
 /** Finds the label whose description is closest in meaning to a document. It never invents a label. */
 class MeaningClassifier(
     private val embedder: TextEmbedder,
     private val labels: List<MeaningLabel> = MeaningLabels.all,
-) {
+) : SecondOpinion {
     private var prototypes: List<Pair<MeaningLabel, FloatArray>>? = null
+
+    override suspend fun rank(papers: List<ClassificationInput>) = papers.map { rank(it.text, it.fileName) }
 
     /** Best match first, one score per type. Empty when there is too little text or no model. */
     suspend fun rank(text: String, fileName: String): List<MeaningScore> {

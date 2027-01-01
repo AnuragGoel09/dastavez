@@ -41,9 +41,10 @@ class UrlConnectionHttpClient : HttpClient {
 /** Shared by providers. Never includes the response body or key in the message. */
 internal fun HttpResponse.requireSuccess(vendor: String): String = when (status) {
     in 200..299 -> body
-    400 -> throw AiException("$vendor rejected the request (400). Check the API key and model name.")
-    401, 403 -> throw AiException("$vendor rejected the API key ($status).")
-    404 -> throw AiException("$vendor could not find this model or address (404).")
-    429 -> throw AiException("$vendor usage limit reached (429). Try again later.")
-    else -> throw AiException("$vendor returned an error ($status).")
+    400 -> throw AiException("$vendor rejected the request (400). Check the API key and model name.", status = status)
+    401 -> throw AiException("$vendor rejected the API key (401).", status = status)
+    402, 403 -> throw AiException("$vendor refused access ($status). Check the API key, and whether your plan includes this model.", status = status)
+    404 -> throw AiException("$vendor could not find this model or address (404).", status = status)
+    429 -> throw AiException("$vendor usage limit reached (429). Try again later.", status = status)
+    else -> throw AiException("$vendor returned an error ($status).", status = status)
 }

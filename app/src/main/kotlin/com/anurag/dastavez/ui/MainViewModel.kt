@@ -119,6 +119,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     var includePhotos by mutableStateOf(app.settings.includePhotos); private set
     var lastBackup by mutableStateOf(app.settings.lastBackup); private set
     var aiReady by mutableStateOf(app.aiSettings.activeProvider() != null); private set
+    /** The AI service also sorts scanned papers. */
+    var sortsWithAi by mutableStateOf(app.recognition.usesService); private set
+    val aiProblem: String? get() = app.recognition.problem
     private var aiMatches by mutableStateOf<List<Long>?>(null)
 
     private val pending = ArrayDeque<Uri>()
@@ -577,7 +580,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     /** Only once there are papers to sort, and never together with the question about notifications. */
     val offerModel: Boolean
-        get() = modelState is ModelState.NotDownloaded && !modelOffered && !offerNotifications && scanProgress == null &&
+        get() = !sortsWithAi && modelState is ModelState.NotDownloaded && !modelOffered && !offerNotifications && scanProgress == null &&
             (lastScan > 0 || documents.isNotEmpty()) && phoneHasEnoughMemory
 
     fun answerModelOffer(download: Boolean) {
@@ -803,16 +806,25 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     val activeProviderId: String get() = app.aiSettings.providerId
     fun config(id: String): AiConfig = app.aiSettings.config(id)
 
-    fun saveAi(id: String, config: AiConfig) {
+    /** A new user of AI starts with sorting turned on. An earlier choice is kept. */
+    val sortChoice: Boolean get() = app.aiSettings.isNew || app.aiSettings.sortsPapers
+
+    fun saveAi(id: String, config: AiConfig, sort: Boolean) {
+        val before = app.recognition.id
+        app.aiSettings.sortsPapers = sort
         app.aiSettings.providerId = id
         if (id != AiSettings.OFF) app.aiSettings.save(id, config)
         aiReady = app.aiSettings.activeProvider() != null
-        message = if (id == AiSettings.OFF || aiReady) "AI settings saved." else "Saved, but AI needs a key, a model and an https address."
+        sortsWithAi = app.recognition.usesService
+        app.recognition.tryAgain()
+        val waits = app.settings.unjudged.isNotEmpty()
+        if ((before != app.recognition.id || waits) && storageGranted && lastScan > 0) ScanScheduler.scanNow(app.context) // Sorts the waiting files again.
+        message = if (id == AiSettings.OFF || aiReady) "AI settings saved." else "Saved, but something is missing. Fill in every field. The address starts with https."
     }
 
     fun testAi(id: String, config: AiConfig) = work("Testing…") {
         val provider = app.providers.create(id, config)
-            ?: throw AiException("Enter a key, a model and an https address.")
+            ?: throw AiException("Fill in every field. The address starts with https.")
         provider.generate(AiRequest("Reply with OK.", "Connection test"))
         message = "Connection works."
     }

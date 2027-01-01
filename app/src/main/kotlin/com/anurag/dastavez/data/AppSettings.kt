@@ -91,6 +91,11 @@ class AppSettings(context: Context) {
         get() = preferences.getString("sortedWith", "").orEmpty()
         set(value) = preferences.edit().putString("sortedWith", value).apply()
 
+    /** Waiting files that the second opinion has not seen, because the AI service could not be reached. */
+    var unjudged: Set<String>
+        get() = preferences.getStringSet("unjudged", emptySet()).orEmpty().toSet()
+        set(value) = preferences.edit().putStringSet("unjudged", value).apply()
+
     /** Files already sorted again for [resortingFor], so an interrupted round continues instead of starting over. */
     var resorted: Set<String>
         get() = preferences.getStringSet("resorted", emptySet()).orEmpty().toSet()

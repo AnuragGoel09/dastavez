@@ -302,7 +302,8 @@ private fun AccessPanel(viewModel: MainViewModel) {
                 "It needs Android's access to all files for this.",
         )
         Text(
-            "Your files are only read, never moved or deleted, and a scan sends nothing to AI.",
+            if (viewModel.sortsWithAi) "Your files are only read, never moved or deleted. The start of their text goes to your AI service, with your name and ID numbers hidden."
+            else "Your files are only read, never moved or deleted, and a scan sends nothing to AI.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Button(onClick = allow) { Text("Allow file access") }
