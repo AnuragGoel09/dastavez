@@ -13,6 +13,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -127,7 +128,7 @@ class EveryScreenTest {
         val screens = listOf(
             Screen.Home, Screen.Vehicles, vehicle, Screen.VehicleEdit(null, Screen.Vehicles), Screen.VehicleEdit(bike.number, vehicle),
             Screen.VehicleCheck(bike.number), Screen.VehicleCheck("XX00CD0000"), Screen.VehicleCheck("removed"), Screen.Found, Screen.CleanUp,
-            Screen.AutoSaved, Screen.Settings,
+            Screen.AutoSaved, Screen.Settings, Screen.Ask,
         ) + SettingsGroup.entries.map { Screen.SettingsPage(it) } + Packs.everyday.map { Screen.PackDetails(it.id) } +
             viewModel.categories.map { Screen.Category(it) } + papers.flatMap { listOf(Screen.Viewer(it.id, Screen.Home), Screen.Edit(it.id, Screen.Home)) }
         screens.forEach(::show)
@@ -205,12 +206,46 @@ class EveryScreenTest {
         phone.runOnUiThread { viewModel.saveAi("cloudflare", defaults.copy(apiKey = "<API_KEY>", account = "test"), sort = true) }
         assertTrue(viewModel.sortsWithAi)
         assertFalse(viewModel.offerModel)
-        assertEquals("ai/cloudflare/${defaults.model}", app.recognition.id)
+        assertEquals("ai2/cloudflare/${defaults.model}", app.recognition.id)
         show(Screen.SettingsPage(SettingsGroup.ADVANCED))
         phone.onNodeWithText("Account ID").performScrollTo().assertIsDisplayed()
         show(Screen.Found)
         phone.runOnUiThread { viewModel.saveAi(AiSettings.OFF, defaults, sort = true) }
         assertFalse(viewModel.sortsWithAi)
+    }
+
+    @Test
+    fun askTuckShowsUpOnceAnAiServiceIsSetUp() {
+        app.settings.profile = OwnerProfile("Test Person", emptyList()) // A short Home screen, so the card is in view.
+        app.settings.noVehicle = true
+        app.settings.modelOffered = true
+        paper("Degree", "Degree Certificate", "Education")
+        open()
+        phone.waitUntil(15_000) { viewModel.documents.size == 1 }
+        phone.onNodeWithText("Ask Tuck").assertDoesNotExist()
+        // Nothing listens at this address, so the question fails at once and the reason is shown.
+        val config = viewModel.config("cloudflare").copy(apiKey = "<API_KEY>", account = "test", baseUrl = "https://localhost:1/{account}")
+        phone.runOnUiThread { viewModel.saveAi("cloudflare", config, sort = false) }
+        waitFor("Ask Tuck")
+        phone.onNodeWithText("Ask Tuck").performScrollTo().performClick()
+        waitFor("Which papers expire this year?")
+        phone.onNode(hasSetTextAction()).performTextInput("Where is my degree?")
+        phone.onNodeWithContentDescription("Ask").performClick()
+        phone.waitUntil(60_000) { viewModel.asked.singleOrNull()?.problem != null }
+        phone.onNodeWithText("Where is my degree?").assertIsDisplayed()
+        phone.runOnUiThread { viewModel.clearQuestions() }
+        waitFor("Which papers expire this year?")
+    }
+
+    @Test
+    fun aNewCategoryIsPointedOut() {
+        app.settings.profile = OwnerProfile("Test Person", emptyList())
+        found("permit.pdf", FoundFileEntity.SUGGESTED, "Hill permit", "Outdoors", "Trekking Permit", "nobody")
+        open()
+        phone.waitUntil(15_000) { viewModel.waiting.size == 1 }
+        show(Screen.Found)
+        show(Screen.Preview("/sdcard/Download/permit.pdf"))
+        waitFor("New category: Outdoors")
     }
 
     @Test

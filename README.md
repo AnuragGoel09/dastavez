@@ -12,7 +12,12 @@ Raise `versionCode` and `versionName` in `app/build.gradle.kts` for each new one
 Before publishing, GitHub opens the app's main screens on a virtual phone (`EveryScreenTest`) and starts the real APK there
 (`.github/scripts/try-release.sh`). The scan, text reading and the on-phone model still need a try on a real phone.
 
-## What it does (0.9.3)
+## What it does (0.9.4)
+
+- Ask Tuck: ask about your papers in your own words. The AI service searches and reads them in steps, each step is shown,
+  and the papers behind the answer can be opened. It can only read (`PaperAgent`)
+- In a scan, the AI service also suggests a title, and for an unknown paper a kind and category. A new category is only added when
+  you save the paper
 
 - Your own AI service can recognize papers in a scan instead of the model on the phone. Five papers share one request, two requests
   run side by side, and after an error or a used-up limit Tuck carries on with its rules and asks again later
@@ -54,7 +59,7 @@ Before publishing, GitHub opens the app's main screens on a virtual phone (`Ever
 - Watches for new downloads and transfers, and notifies you when one looks like a document
 - Fixed offline rules for Bike, Car, House, Education, Identity, Work, Finance, Bills, Health and Travel
 - Links papers of the same vehicle by registration or chassis number
-- Offline search with synonyms, and optional AI suggestions and search
+- Offline search with synonyms, and optional AI suggestions
 - Edit details, star, share, zoom, expiry reminders, screen lock
 - Encrypted backup and restore
 
@@ -111,6 +116,12 @@ It then appears in Settings. For services with an OpenAI-style API, no code is n
 `AiSorter` turns any provider into the second opinion for scans. `PAPERS_PER_REQUEST` and `REQUESTS_AT_ONCE` are at its end.
 `Recognition` is the one place that chooses between the AI service, the model on the phone and the rules alone.
 
+### How Ask Tuck works
+
+`PaperAgent` asks the model in a loop. Each reply is either a tool call, `SEARCH: words` or `READ: number`, which runs on the phone, or
+the final `ANSWER`. The calls are plain text, not a vendor's function calling format, so they work with every provider and model.
+To add a tool, add its marker, its code and one line in the instructions.
+
 ### Cloudflare Workers AI
 
 In Settings > Advanced > AI, choose "Cloudflare Workers AI" and enter the API token, the account ID and a model.
@@ -135,7 +146,9 @@ The model is licensed under Apache 2.0. The Inter typeface is bundled under the 
 - For that suggestion, text with common ID wording, or an Aadhaar or PAN number, is not sent.
 - For other documents, known ID formats, phone numbers, emails and labelled birth dates are masked.
   Names and addresses are not.
-- "Ask AI" sends the question plus document titles, categories and types, but no document text.
+- A scan with an AI service also sends the names of your categories.
+- "Ask Tuck" sends the question, the last two questions with their answers, a list of papers (title, category, kind, expiry date, vehicle
+  name) and up to 3,000 characters of each paper it opens. ID card text is not sent, and the same details are hidden as in a scan.
 - These checks depend on the text being read correctly, so a blurry ID could be missed.
 - Backups are encrypted with AES-256-GCM, using a key made from your password.
 - Files sit in the app's private storage, protected by the phone's own encryption.

@@ -21,8 +21,8 @@ class Recognition(private val settings: AiSettings, private val phone: MeaningMo
     val canAskService: Boolean get() = usesService && !service.isPaused
     val problem: String? get() = service.problem.takeIf { usesService }
 
-    /** Who decides now. When this changes, waiting papers are sorted again. */
-    val id: String get() = if (usesService) "ai/${settings.providerId}/${settings.config(settings.providerId).model}" else "${phone.isUsable}"
+    /** Who decides now, and in which way. When this changes, waiting papers are sorted again. */
+    val id: String get() = if (usesService) "ai2/${settings.providerId}/${settings.config(settings.providerId).model}" else "${phone.isUsable}"
 
     /** How many papers are worth collecting before asking. The model on the phone gains nothing from waiting. */
     val groupSize: Int get() = if (usesService) AiSorter.PAPERS_PER_REQUEST * AiSorter.REQUESTS_AT_ONCE else 1

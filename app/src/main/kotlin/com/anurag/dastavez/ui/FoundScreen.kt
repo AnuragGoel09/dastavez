@@ -404,11 +404,19 @@ private fun QuestionCard(viewModel: MainViewModel, file: FoundFileEntity, questi
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(questionText(file, question), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall)
+                NewCategory(viewModel, file)
             }
             Icon(Icons.Outlined.Visibility, "Open the file", tint = MaterialTheme.colorScheme.primary)
         }
         DecisionButtons(viewModel, file, question)
     }
+}
+
+/** A category is only added when the user saves the paper, so they should see it coming. */
+@Composable
+private fun NewCategory(viewModel: MainViewModel, file: FoundFileEntity) {
+    val name = viewModel.newCategory(file) ?: return
+    Text("New category: $name", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
 }
 
 private fun isVehicleQuestion(question: Ownership?) = question == Ownership.OTHER_VEHICLE || question == Ownership.NO_VEHICLE_NUMBER || question == Ownership.ONLY_VEHICLE_NAME
@@ -466,6 +474,7 @@ fun PreviewScreen(viewModel: MainViewModel, screen: Screen.Preview) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shadowElevation = 12.dp) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(20.dp, 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(questionText(file, question), style = MaterialTheme.typography.titleMedium)
+                NewCategory(viewModel, file)
                 DecisionButtons(viewModel, file, question)
             }
         }
@@ -480,7 +489,10 @@ private fun GroupHeader(viewModel: MainViewModel, category: String, files: List<
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CategoryIcon(category, 36.dp)
-        Text("$category (${files.size})", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.weight(1f)) {
+            Text("$category (${files.size})", style = MaterialTheme.typography.titleMedium)
+            files.firstOrNull()?.let { NewCategory(viewModel, it) }
+        }
         if (!viewModel.profile.isSet) TextButton(onClick = { viewModel.toggle(paths) }) { Text(if (viewModel.selected.containsAll(paths)) "Clear" else "Select all") }
     }
 }

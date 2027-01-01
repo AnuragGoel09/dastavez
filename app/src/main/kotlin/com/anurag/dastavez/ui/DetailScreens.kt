@@ -136,7 +136,7 @@ private fun ReviewForm(viewModel: MainViewModel, draft: DocumentDraft, suggestio
                 when {
                     suggestion == null -> "This document was not recognized. Choose where it belongs."
                     draft.alternative != null -> "This could also be: ${draft.alternative.title}. Please check."
-                    suggestion.source == Classification.Source.AI -> "Suggested by AI. Change anything that looks wrong."
+                    suggestion.source == Classification.Source.AI || (suggestion.source == Classification.Source.MODEL && viewModel.sortsWithAi) -> "Suggested by AI. Change anything that looks wrong."
                     else -> "Recognized on your phone. Change anything that looks wrong."
                 },
             )

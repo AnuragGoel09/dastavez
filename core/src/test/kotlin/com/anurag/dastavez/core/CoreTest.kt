@@ -158,10 +158,4 @@ class CoreTest {
         assertEquals(listOf(8L), search.rank("adhar", more))
         assertEquals(emptyList<Long>(), search.rank("elephant", more))
     }
-
-    @Test fun aiSearchKeepsOnlyKnownIdsAndSendsNoText() = runBlocking {
-        val ai = FakeAi("3, 99, 3")
-        assertEquals(listOf(3L), AiSearch { ai }.search("where I live", documents))
-        assertFalse(ai.last!!.prompt.contains("landlord"))
-    }
 }

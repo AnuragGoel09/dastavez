@@ -109,6 +109,7 @@ private fun Overview(viewModel: MainViewModel, list: LazyListState) {
         if (viewModel.offerNotifications) item(key = "notifications") { NotificationOffer(viewModel) }
         if (viewModel.offerModel) item(key = "recognition") { RecognitionOffer(viewModel) }
         if (viewModel.recognized.isNotEmpty()) item { AnswerCard(viewModel) }
+        if (viewModel.aiReady) item(key = "ask") { AskCard { viewModel.screen = Screen.Ask } }
         item { Box(Modifier.height(10.dp)) }
         items(viewModel.categories.chunked(4)) { names -> // The counts match what each category lists.
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -351,9 +352,9 @@ private fun SearchResults(viewModel: MainViewModel) {
                     },
                 ) { Text("Look in the files you have not saved") }
                 if (viewModel.aiReady) {
-                    TextButton(onClick = { viewModel.askAi() }) { Text("Not here? Ask AI") }
+                    TextButton(onClick = { viewModel.ask(viewModel.query); viewModel.screen = Screen.Ask }) { Text("Not here? Ask Tuck") }
                     Text(
-                        "Sends your question and document titles, not their contents.",
+                        "Your AI service reads the papers it needs to answer.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
                     )
                 }

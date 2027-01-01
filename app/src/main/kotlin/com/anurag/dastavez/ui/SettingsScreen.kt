@@ -174,7 +174,7 @@ private fun AboutPanels() {
             "such as the phone model, app version, speed and errors.\n" +
             "• Smarter recognition: only if you download it. The model comes from Hugging Face once and then works offline.\n" +
             "• AI: off until you turn it on with your own key. The start of each paper’s text then goes to the service you chose, also during a scan " +
-            "unless you turn that off. Your name and ID numbers are hidden, and papers recognized as ID cards are not sent.",
+            "unless you turn that off. When you use Ask Tuck, your question, the list of your papers and the text of the papers it opens go there too. Your name and ID numbers are hidden, and papers recognized as ID cards are not sent.",
     )
     InfoPanel(
         "Please check important papers yourself",
@@ -444,7 +444,7 @@ private fun AiPanel(viewModel: MainViewModel) {
     Panel {
         Text("AI (optional)", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Uses your own account at an AI service to recognize papers and to answer searches. " +
+            "Uses your own account at an AI service to recognize papers, suggest titles and categories, and answer your questions in Ask Tuck. " +
                 "Only text is sent, never the file. ID cards stay on this phone, and your name, ID numbers and phone numbers are hidden. Addresses and other people’s names are not.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

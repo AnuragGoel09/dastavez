@@ -14,6 +14,9 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.anurag.dastavez.AppContainer
 import com.anurag.dastavez.DastavezApp
+import com.anurag.dastavez.core.agent.AgentPaper
+import com.anurag.dastavez.core.agent.AgentStep
+import com.anurag.dastavez.core.agent.PastQuestion
 import com.anurag.dastavez.core.ai.AiConfig
 import com.anurag.dastavez.core.ai.AiException
 import com.anurag.dastavez.core.ai.AiProviderFactory
@@ -85,6 +88,7 @@ sealed interface Screen {
     data class PackDetails(val id: String) : Screen
     data object AutoSaved : Screen
     data object CleanUp : Screen
+    data object Ask : Screen
     data class Preview(val path: String) : Screen
     data class Viewer(val id: Long, val from: Screen) : Screen
     data class Edit(val id: Long, val from: Screen) : Screen
@@ -94,6 +98,17 @@ enum class SettingsGroup { YOU, SECURITY, NOTIFICATIONS, BACKUP, APPEARANCE, ADV
 
 /** A short message at the bottom of the screen. With [undo] it offers to take the last step back. */
 class Notice(val text: String, val undo: (() -> Unit)? = null)
+
+/** One question to Ask Tuck. It is open until there is an [answer] or a [problem]. */
+data class AskedQuestion(
+    val question: String,
+    val steps: List<AgentStep> = emptyList(),
+    val answer: String? = null,
+    val papers: List<Long> = emptyList(),
+    val problem: String? = null,
+) {
+    val isOpen: Boolean get() = answer == null && problem == null
+}
 
 class MainViewModel(private val app: AppContainer) : ViewModel() {
     var screen by mutableStateOf<Screen>(Screen.Home)
@@ -122,7 +137,6 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     /** The AI service also sorts scanned papers. */
     var sortsWithAi by mutableStateOf(app.recognition.usesService); private set
     val aiProblem: String? get() = app.recognition.problem
-    private var aiMatches by mutableStateOf<List<Long>?>(null)
 
     private val pending = ArrayDeque<Uri>()
 
@@ -132,6 +146,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     val categories: List<String> get() = DocumentRepository.categories(documents)
     val recognized: List<FoundFileEntity> get() = waiting.filter { it.status == FoundFileEntity.SUGGESTED }
+    /** The category a found paper would add when it is saved. Null when it exists already. */
+    fun newCategory(file: FoundFileEntity): String? = file.category.takeIf { it.isNotBlank() && it !in categories && question(file) !in vehicleQuestions }
+
     val unsure: List<FoundFileEntity> get() = waiting.filter { it.status == FoundFileEntity.UNSURE }
     val lastScan: Long get() = app.settings.lastScan
     var theme by mutableStateOf(app.settings.theme); private set
@@ -161,7 +178,7 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     val searchResults: List<DocumentEntity>
         get() {
             if (query.isBlank()) return papers.filter(::fitsFilter).sortedByDescending { it.addedAt }
-            val ids = aiMatches ?: app.localSearch.rank(query, searchable())
+            val ids = app.localSearch.rank(query, searchable())
             val byId = documents.associateBy { it.id }
             return ids.mapNotNull { byId[stacks[it]?.main ?: it] }.distinctBy { it.id }.filter(::fitsFilter)
         }
@@ -296,7 +313,6 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
 
     fun search(text: String) {
         query = text
-        aiMatches = null
     }
 
     fun changeFilter(changed: SearchFilter) { homeFilter = changed }
@@ -361,16 +377,43 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
         isMine = file.path in withMyName || question(file) == Ownership.MINE || vehicle(file.vehicleNumber) != null,
     )
 
-    fun askAi() = work("Asking AI…") {
-        val asked = query
-        val found = app.aiSearch.search(asked, searchable())
-        if (asked == query) {
-            aiMatches = found
-            if (found.isEmpty()) message = "AI found no matching document."
+    // Questions about the saved papers. They are forgotten when the app closes.
+
+    var asked by mutableStateOf(emptyList<AskedQuestion>()); private set
+    private var asking: Job? = null
+    val isAsking: Boolean get() = asked.lastOrNull()?.isOpen == true
+
+    fun ask(text: String) {
+        val question = text.trim().take(MAX_QUESTION)
+        if (question.isBlank() || isAsking) return
+        val before = asked.mapNotNull { past -> past.answer?.let { PastQuestion(past.question, it) } }
+        asked = asked + AskedQuestion(question)
+        fun update(change: (AskedQuestion) -> AskedQuestion) { if (asked.isNotEmpty()) asked = asked.dropLast(1) + change(asked.last()) }
+        asking = viewModelScope.launch {
+            try {
+                val own = profile.vehicles.associateBy { it.number }
+                val papers = documents.map {
+                    AgentPaper(searchable(it), it.expiryEpochDay?.let(LocalDate::ofEpochDay), own[it.vehicleNumber]?.label.orEmpty())
+                }
+                val answer = withContext(Dispatchers.Default) {
+                    app.agent.ask(question, papers, before) { step -> launch(Dispatchers.Main) { update { it.copy(steps = it.steps + step) } } }
+                }
+                update { it.copy(answer = answer.text, papers = answer.papers) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                update { it.copy(problem = e.message ?: "Something went wrong.") }
+            }
         }
     }
 
-    private fun searchable() = documents.map { SearchableDocument(it.id, it.title, it.category, kindOf(it), it.text) }
+    fun clearQuestions() {
+        asking?.cancel()
+        asked = emptyList()
+    }
+
+    private fun searchable() = documents.map { searchable(it) }
+    private fun searchable(document: DocumentEntity) = with(document) { SearchableDocument(id, title, category, kindOf(this), text) }
 
     // Adding documents, reviewed one at a time
 
@@ -847,6 +890,9 @@ class MainViewModel(private val app: AppContainer) : ViewModel() {
     }
 
     companion object {
+        private const val MAX_QUESTION = 400
+        private val vehicleQuestions = setOf(Ownership.OTHER_VEHICLE, Ownership.NO_VEHICLE_NUMBER, Ownership.ONLY_VEHICLE_NAME)
+
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer { MainViewModel((this[APPLICATION_KEY] as DastavezApp).container) }
         }

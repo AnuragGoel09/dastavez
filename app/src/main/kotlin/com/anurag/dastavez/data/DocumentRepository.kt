@@ -180,9 +180,8 @@ class DocumentRepository(
 
     /** Uses the stored decision, but reads vehicle and dates again, because the user's details may have changed. */
     private fun judgementOf(item: FoundFileEntity, input: ClassificationInput): Judgement {
-        val source = Classification.Source.entries.firstOrNull { it.name == item.source } ?: Classification.Source.RULES
         return Judgement(
-            classification = rules.describe(item.type, input, source) ?: item.suggestion(),
+            classification = rules.describe(item.type, input, item.recognizedBy)?.let { Judge.named(it, item.title) } ?: item.suggestion(),
             confidence = Confidence.entries.firstOrNull { it.name == item.confidence } ?: Confidence.GOOD,
             alternative = item.alternative.ifBlank { null }?.let { rules.describe(it, input, Classification.Source.MODEL) },
         )
@@ -484,5 +483,9 @@ fun FoundFileEntity.suggestion(): Classification? =
     if (category.isBlank()) null
     else Classification(
         title = title, category = category, type = type, expiry = expiryEpochDay?.let(LocalDate::ofEpochDay),
-        vehicleNumber = vehicleNumber, source = Classification.Source.RULES,
+        vehicleNumber = vehicleNumber, source = recognizedBy,
     )
+
+/** Files found by older versions do not say it. Only the rules worked then. */
+private val FoundFileEntity.recognizedBy: Classification.Source
+    get() = Classification.Source.entries.firstOrNull { it.name == source } ?: Classification.Source.RULES

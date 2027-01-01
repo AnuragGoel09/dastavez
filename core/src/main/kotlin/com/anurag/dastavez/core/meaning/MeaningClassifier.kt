@@ -7,8 +7,11 @@ fun interface TextEmbedder {
     suspend fun embed(text: String): FloatArray?
 }
 
-/** [category] is set only for kinds the fixed rules do not know. A blank [type] means "not worth keeping". */
-data class MeaningLabel(val type: String, val description: String, val category: String? = null)
+/**
+ * [category] is set only for kinds the fixed rules do not know. A blank [type] means "not worth keeping".
+ * [title] is a name for this one paper, when somebody suggested one.
+ */
+data class MeaningLabel(val type: String, val description: String, val category: String? = null, val title: String? = null)
 
 data class MeaningScore(val label: MeaningLabel, val score: Float)
 

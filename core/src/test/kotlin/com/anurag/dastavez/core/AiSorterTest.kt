@@ -83,6 +83,32 @@ class AiSorterTest {
         assertFalse(sorter.isPaused)
     }
 
+    @Test fun anUnknownPaperGetsATitleAndACategoryButIsNeverSavedAlone() {
+        val sorter = sorter { "1 | trekking permit | yes | Hill permit 123456789012 for [NAME] | Outdoors\n2 | Vet report | yes | Rabies vaccine | homes\n3 | Ticket | yes | Train to Jaipur | Travel" }
+        val (permit, vet, ticket) = judge(sorter, paper("one"), paper("two"), paper("three"))
+        assertEquals("Trekking permit", permit.classification?.type)
+        assertEquals("Hill permit for", permit.classification?.title)
+        assertEquals("Outdoors", permit.classification?.category)
+        assertEquals(Confidence.GOOD, permit.confidence)
+        assertFalse(Judge.maySaveAlone(permit, Ownership.MINE, AutoSaveLevel.RELAXED, true, Categories.defaults)) // A new category.
+        assertEquals("House", vet.classification?.category) // An existing one is used again.
+        assertFalse(Judge.maySaveAlone(vet, Ownership.MINE, AutoSaveLevel.BALANCED, true, Categories.defaults))
+        assertEquals("Train to Jaipur", ticket.classification?.title)
+        assertEquals(Confidence.STRONG, ticket.confidence)
+        assertTrue(asked.single().prompt.contains("Education"))
+    }
+
+    @Test fun aSuggestionWithoutAUsableCategoryIsIgnored() {
+        val sorter = sorter { "1 | Spaceship | yes | My ship | none\n| 2 | Leaflet | yes | Something | a very long category name |\n3 | Other | yes | Lunch menu | Food" }
+        assertTrue(judge(sorter, paper("one"), paper("two"), paper("three")).all { it.classification == null })
+    }
+
+    @Test fun theRulesKeepTheirOwnTitle() {
+        val policy = paper("Motor insurance policy, chassis number, two wheeler package")
+        val title = judge(sorter { "1 | Insurance | yes | Some fancy name | Cars" }, policy).single().classification?.title
+        assertEquals(judge(sorter { "" }, policy).single().classification?.title, title)
+    }
+
     @Test fun withoutAServicePapersWait() = assertTrue(judge(AiSorter({ null }), paper("one")).single().pending)
 
     @Test fun cloudflareAddressHoldsTheAccount() = runBlocking {

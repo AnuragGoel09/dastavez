@@ -1,8 +1,5 @@
 package com.anurag.dastavez.core.search
 
-import com.anurag.dastavez.core.ai.AiProvider
-import com.anurag.dastavez.core.ai.AiRequest
-
 data class SearchableDocument(
     val id: Long,
     val title: String,
@@ -101,24 +98,4 @@ internal object Words {
         setOf("aadhaar", "aadhar", "adhar", "adhaar"),
         setOf("payslip", "salary"),
     )
-}
-
-/** For questions in the user's own words. Sends only titles and categories, never document text. */
-class AiSearch(private val provider: () -> AiProvider?) : DocumentSearch {
-    override suspend fun search(query: String, documents: List<SearchableDocument>): List<Long> {
-        val ai = provider() ?: return emptyList()
-        if (documents.isEmpty()) return emptyList()
-        val list = documents.joinToString("\n") { "${it.id} | ${it.title} | ${it.category} | ${it.type}" }
-        val answer = ai.generate(AiRequest(SYSTEM, "Question: $query\nDocuments:\n$list"))
-        val known = documents.map { it.id }.toSet()
-        return Regex("\\d+").findAll(answer).mapNotNull { it.value.toLongOrNull() }
-            .filter { it in known }.distinct().toList()
-    }
-
-    private companion object {
-        val SYSTEM = """
-            Pick the documents that answer the question. Each line is: id | title | category | type.
-            Reply with only the matching ids, best first, separated by commas. Reply NONE if nothing fits.
-        """.trimIndent()
-    }
 }

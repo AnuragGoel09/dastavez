@@ -127,6 +127,7 @@ private fun Content(viewModel: MainViewModel, places: Places) {
                         Screen.Settings -> SettingsScreen(viewModel)
                         Screen.AutoSaved -> AutoSavedScreen(viewModel)
                         Screen.CleanUp -> CleanUpScreen(viewModel)
+                        Screen.Ask -> AskScreen(viewModel)
                         is Screen.Preview -> PreviewScreen(viewModel, screen)
                         is Screen.Category -> CategoryScreen(viewModel, screen)
                         is Screen.VehicleCheck -> VehicleCheckScreen(viewModel, screen)

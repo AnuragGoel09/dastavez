@@ -3,13 +3,13 @@ package com.anurag.dastavez
 import android.app.Application
 import android.content.Context
 import androidx.room.Room
+import com.anurag.dastavez.core.agent.PaperAgent
 import com.anurag.dastavez.core.ai.AiProviderRegistry
 import com.anurag.dastavez.core.ai.UrlConnectionHttpClient
 import com.anurag.dastavez.core.classify.AiClassifier
 import com.anurag.dastavez.core.classify.ClassifierChain
 import com.anurag.dastavez.core.classify.RuleBasedClassifier
 import com.anurag.dastavez.core.meaning.Judge
-import com.anurag.dastavez.core.search.AiSearch
 import com.anurag.dastavez.core.search.LocalSearch
 import com.anurag.dastavez.data.AiSettings
 import com.anurag.dastavez.data.AppSettings
@@ -53,7 +53,7 @@ class AppContainer(val context: Context, val guard: CrashGuard) {
     val meaningModel = MeaningModel(context, modelStore, guard)
     val recognition = Recognition(aiSettings, meaningModel) { settings.profile.name }
     val localSearch = LocalSearch()
-    val aiSearch = AiSearch(aiSettings::activeProvider)
+    val agent = PaperAgent(aiSettings::activeProvider, { settings.profile.name })
 
     val database: DastavezDatabase = Room.databaseBuilder(context, DastavezDatabase::class.java, AppSettings.DATABASE)
         .addMigrations(DastavezDatabase.MIGRATION_1_2, DastavezDatabase.MIGRATION_2_3)

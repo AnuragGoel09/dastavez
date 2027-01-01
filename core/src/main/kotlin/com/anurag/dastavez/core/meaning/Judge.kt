@@ -60,7 +60,7 @@ class Judge(private val rules: RuleBasedClassifier, private val second: SecondOp
 
         if (byRule.byVehicleName) vehicleObjection(byRule, best, scores, input)?.let { return it }
         val ruleType = base(byRule.type)
-        if (best.label.type == ruleType) return Judgement(byRule, Confidence.STRONG)
+        if (best.label.type == ruleType) return Judgement(named(byRule, best.label.title), Confidence.STRONG)
         val ruleScore = scores.firstOrNull { it.label.type == ruleType }?.score
             ?: return Judgement(byRule, Confidence.GOOD) // The model has no opinion on this type.
         // A small difference is noise. A clear one means that the rule may have been fooled by a few words.
@@ -84,12 +84,17 @@ class Judge(private val rules: RuleBasedClassifier, private val second: SecondOp
 
     private fun describe(label: MeaningLabel, input: ClassificationInput): Classification? {
         if (label.type.isBlank()) return null
-        rules.describe(label.type, input, Classification.Source.MODEL)?.let { return it }
+        rules.describe(label.type, input, Classification.Source.MODEL)?.let { return named(it, label.title) }
         val category = CategoryMatcher.reuseOrCreate(label.category ?: return null, input.existingCategories)
-        return Classification(title = label.type, category = category, type = label.type, source = Classification.Source.MODEL)
+        return Classification(title = label.title ?: label.type, category = category, type = label.type, source = Classification.Source.MODEL)
     }
 
     companion object {
+        /** Vehicle papers and ID cards keep their usual name, such as "Bike Insurance". Others may get a more telling one. */
+        fun named(found: Classification, title: String?): Classification =
+            if (title.isNullOrBlank() || found.type in RuleBasedClassifier.vehicleTypes || found.type in RuleBasedClassifier.idCards) found
+            else found.copy(title = title)
+
         // Starting values. They need tuning on real documents.
         private const val SLIGHT = 0.02f
         private const val CLEAR = 0.05f
